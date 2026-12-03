@@ -135,4 +135,24 @@ many('C5', 14, k => ({ kind: 'tower', h: 4.4, hv: 2.6, shape: ['taper', 'twist',
 many('I1', 2, k => ({ kind: 'works', v: 1 }), 'yard');
 many('I2', 3, k => ({ kind: 'works', v: k % 2 }), 'yard');
 many('I3', 3, k => ({ kind: 'works', v: 2 - (k % 2) * 2 }), 'dark');
+// ---- more styles: every level cycles through several kinds so neighbours in the list look different
+const mix = (lv, n, kinds, plate) => { for (let k = 0; k < n; k++) { const j = Math.floor(k / kinds.length), o = kinds[k % kinds.length](j, k); G(lv + ':h' + k, { seed: ++sd, ...o }, o.plate || (typeof plate === 'function' ? plate(k) : plate)); } };
+const SAND = '#e6d6a8';
+mix('R1', 87, [j => ({ kind: 'cottage', smoke: j % 3 === 0 }), () => ({ kind: 'cubist' }), j => ({ kind: 'townhouses', brick: j % 3 === 1, plate: 'pave' }), j => ({ kind: 'bungalows', plate: j % 3 === 2 ? 'lawn' : SAND }), j => ({ kind: 'chalet', smoke: j % 2 === 0 }), () => ({ kind: 'patio' }), j => j % 2 ? { kind: 'villa' } : { kind: 'cottage' }], 'lawn');
+mix('R2', 78, [j => ({ kind: 'ucourt', floors: 3 + j % 3 }), j => ({ kind: 'streamline', floors: 3 + j % 3, pod: j % 2 }), j => ({ kind: 'walkup', floors: 3 + j % 2 }), j => ({ kind: 'stilts', floors: 3 + j % 2 }), j => ({ kind: 'panelslab', floors: 4 + j % 2 }), j => ({ kind: 'turret', floors: 3 + j % 2 })]);
+mix('R3', 78, [j => ({ kind: 'slab', h: 0.9, hv: 0.35, dbl: j % 2 }), j => ({ kind: 'stagger', h: 0.95, hv: 0.35 }), j => ({ kind: 'ziggurat', tiers: 4 + j % 3 }), j => ({ kind: 'crescent', h: 0.85, hv: 0.35 }), j => ({ kind: 'pilotis', h: 0.75, hv: 0.4 }), j => ({ kind: 'perimeter', h: 0.9, hv: 0.35 }), j => j % 2 ? { kind: 'turret', floors: 7 } : { kind: 'streamline', floors: 8, pod: 1 }]);
+const RS = ['needle', 'stack', 'tubes', 'wavy', 'forest', 'bridges', 'gate', 'sail'];
+mix('R4', 69, RS.map((shape, i) => j => ({ kind: 'resi', shape, h: 1.9 + ((j + i) % 3) * 0.25, hv: 0.5, lux: (j + i) % 2 === 0 })));
+mix('R5', 48, RS.map((shape, i) => j => ({ kind: 'resi', shape, h: 3.3 + ((j + i) % 3) * 0.35, hv: 0.7, lux: (j + i) % 2 === 1 })));
+mix('C1', 54, [() => ({ kind: 'kiosks' }), () => ({ kind: 'cafe' }), () => ({ kind: 'cinema' }), () => ({ kind: 'arcade' }), () => ({ kind: 'petrol', plate: 'pave' }), () => ({ kind: 'pavilion' }), j => ({ kind: 'noodle', smoke: j % 2 === 0, plate: 'pave' })], 'plaza');
+mix('C2', 51, [() => ({ kind: 'markethall' }), j => ({ kind: 'hotel', floors: 5 + j % 3 }), j => ({ kind: 'carpark', levels: 3 + j % 3, plate: 'pave' }), () => ({ kind: 'theatre' }), j => ({ kind: 'deptstore', floors: 4 + j % 2 }), () => ({ kind: 'showroom' })], 'plaza');
+const TS = ['gate', 'pagoda', 'tri', 'hexa', 'chisel', 'ellipse', 'stack', 'tubes', 'skydeck', 'bridge', 'needle', 'braced', 'shard'];
+const CR = ['dome', 'tiara', 'slant', 'garden', 'dmast', 'halo', 'spire', 'lantern', 'pyramid', 'ring', 'heli', 'mast', 'fins'];
+const towers = (h, hv, step) => TS.map((shape, i) => (j, k) => ({ kind: 'tower', shape, h: h + ((j + i) % 3) * step, hv, crown: CR[(k * 5 + j) % CR.length] }));
+mix('C3', 69, towers(0.75, 0.3, 0.12), 'plaza');
+mix('C4', 66, towers(2.1, 0.6, 0.3), 'plaza');
+mix('C5', 60, towers(4.3, 1.4, 0.7), 'plaza');
+mix('I1', 30, [() => ({ kind: 'sawtooth' }), () => ({ kind: 'greenhouse', plate: 'lawn' }), () => ({ kind: 'recycling' }), () => ({ kind: 'coldstore' }), () => ({ kind: 'brewery' }), () => ({ kind: 'substation' }), () => ({ kind: 'watertreat', plate: 'lawn' })], 'yard');
+mix('I2', 33, [() => ({ kind: 'sawtooth', stack: true }), () => ({ kind: 'silos' }), j => ({ kind: 'tankfarm', sph: j % 2 === 1 }), () => ({ kind: 'chimneyplant' }), () => ({ kind: 'batching' }), () => ({ kind: 'watertreat', egg: true }), () => ({ kind: 'brewery', stack: true }), () => ({ kind: 'coldstore' })], 'yard');
+mix('I3', 33, [() => ({ kind: 'cooling' }), () => ({ kind: 'portcrane' }), () => ({ kind: 'refinery' }), () => ({ kind: 'gasholder' }), () => ({ kind: 'shipyard' }), j => ({ kind: 'tankfarm', big: true, sph: j % 2 === 0 }), () => ({ kind: 'chimneyplant', big: true }), () => ({ kind: 'silos', big: true })], 'dark');
 export const RECIPES = R;

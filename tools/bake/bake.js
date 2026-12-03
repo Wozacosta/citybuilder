@@ -2,11 +2,13 @@ const run = require('./serve'), fs = require('fs');
 const only = process.argv[2] ? process.argv[2].split(',') : null;
 run('bake.html', async p => {
   const o = await p.evaluate(l => bake(l), only);
-  // preview sheet: atlas over a grey ground
-  await p.evaluate(() => { const c = document.createElement('canvas'); c.width = ATLAS.width; c.height = ATLAS.height; const g = c.getContext('2d'); g.fillStyle = '#6b7a5e'; g.fillRect(0, 0, c.width, c.height); g.drawImage(ATLAS, 0, 0); window.PREV = c.toDataURL('image/png'); const n = document.createElement('canvas'); n.width = c.width; n.height = c.height; const h = n.getContext('2d'); h.fillStyle = '#111'; h.fillRect(0, 0, n.width, n.height); h.drawImage(MASK, 0, 0); window.PREVM = n.toDataURL('image/png'); });
-  const prev = await p.evaluate(() => PREV), prevm = await p.evaluate(() => PREVM);
-  fs.writeFileSync(__dirname + '/out_preview.png', Buffer.from(prev.split(',')[1], 'base64'));
-  fs.writeFileSync(__dirname + '/out_mask.png', Buffer.from(prevm.split(',')[1], 'base64'));
+  // preview sheets: every page at half size, day over a grey ground and night over black
+  for (const f of fs.readdirSync(__dirname)) if (/^out_.*\.png$/.test(f)) fs.unlinkSync(__dirname + '/' + f);
+  for (let i = 0; i < o.pages.length; i++) for (const k of [0, 1]) {
+    const url = await p.evaluate((i, k) => { const s = k ? nightOf(PREV[i][0], PREV[i][1]) : PREV[i][0], c = document.createElement('canvas'); c.width = s.width / 2; c.height = s.height / 2; const g = c.getContext('2d'); g.fillStyle = k ? '#111' : '#6b7a5e'; g.fillRect(0, 0, c.width, c.height); g.drawImage(s, 0, 0, c.width, c.height); return c.toDataURL('image/png'); }, i, k);
+    fs.writeFileSync(`${__dirname}/out_${k ? 'night' : 'day'}_${String(i).padStart(2, '0')}.png`, Buffer.from(url.split(',')[1], 'base64'));
+  }
   fs.writeFileSync(__dirname + '/baked.json', JSON.stringify(o));
-  console.log('atlas', o.size, 'webp kB', Math.round(o.atlas.length * 0.75 / 1024), 'mask kB', Math.round(o.mask.length * 0.75 / 1024));
+  const kb = a => Math.round(a.reduce((n, s) => n + s.length, 0) * 0.75 / 1024);
+  console.log('pages', o.pages.length, 'day kB', kb(o.pages), 'lights kB', kb(o.lights));
 });

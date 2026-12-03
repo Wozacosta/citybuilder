@@ -82,7 +82,7 @@ async function build(rec) {
   }
   if (rec.custom) {
     const [fn, arg] = rec.custom, gm = MODELS[fn](arg); if (rec.scale) gm.scale.setScalar(rec.scale);
-    gm.position.y = rec.plate ? 0.03 : 0; gm.traverse(o => { o.userData.custom = true; if (o.userData.light) (root.userData.lights ||= []).push(o); });
+    gm.position.y = rec.plate ? 0.03 : 0; gm.traverse(o => { o.userData.custom = true; if (o.userData.light) (root.userData.lights ||= []).push(o); if (o.userData.smoke) (root.userData.puffs ||= []).push(o); });
     root.add(gm);
   }
   for (const it of rec.items || []) {
@@ -126,48 +126,91 @@ function bbox(d) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (p[(y * W + x) * 4 + 3] > 6) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   return [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
 }
-const AW = 4096; let atlasH = 8192;
-const atlas = document.createElement('canvas'); atlas.width = AW; atlas.height = atlasH; const ag = atlas.getContext('2d');
-const matl = document.createElement('canvas'); matl.width = AW; matl.height = atlasH; const mg = matl.getContext('2d');
-let sx = 0, sy = 0, shelf = 0;
+function rng32(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const cut = (d, bx, by, w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d', { willReadFrequently: true }).putImageData(d, -bx, -by); return c; };
+// the lights of the night look: the glass mask lit in random cells of warm and cool light (white in the mask =
+// windows, any colour = neon that keeps its colour), with a soft bloom, on black. The game sinks the day sprite
+// into deep blue and adds this on top.
+const WARM = ['#d99a3c', '#e0a548', '#c9842e', '#e8b866', '#8fa6c8', '#d4913a'];
+function lightsOf(mask, seed) {
+  const w = mask.width, h = mask.height, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+  const pat = document.createElement('canvas'); pat.width = w; pat.height = h; const pg = pat.getContext('2d', { willReadFrequently: true }), r = rng32(seed * 7 + 3);
+  for (let y = 0; y < h; y += 7) for (let x = 0; x < w; x += 6) if (r() < 0.38) { pg.fillStyle = WARM[Math.floor(r() * WARM.length)]; pg.fillRect(x, y, 6, 7); }
+  const mg = mask.getContext('2d'), md = mg.getImageData(0, 0, w, h), q = md.data, pd = pg.getImageData(0, 0, w, h).data;
+  for (let k = 0; k < q.length; k += 4) {
+    const m = Math.max(q[k], q[k + 1], q[k + 2]); if (m < 8) { q[k + 3] = 0; continue; }
+    q[k + 3] = m * q[k + 3] / 255; for (let j = 0; j < 3; j++) q[k + j] = q[k + j] * 255 / m;   // colour at full brightness, strength in alpha
+    if (q[k] > 225 && q[k + 1] > 225 && q[k + 2] > 225) { if (pd[k + 3]) { q[k] = pd[k]; q[k + 1] = pd[k + 1]; q[k + 2] = pd[k + 2]; } else q[k + 3] = 0; }
+  }
+  mg.putImageData(md, 0, 0);
+  g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.9; g.drawImage(mask, 0, 0); g.globalAlpha = 0.45; g.filter = 'blur(2px)'; g.drawImage(mask, 0, 0);
+  g.filter = 'none'; g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  return cv;
+}
+// what the game shows at night, for the preview sheets
+window.nightOf = (day, lights) => {
+  const cv = document.createElement('canvas'); cv.width = day.width; cv.height = day.height; const g = cv.getContext('2d');
+  g.drawImage(day, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(10,14,34,.8)'; g.fillRect(0, 0, cv.width, cv.height);
+  g.globalCompositeOperation = 'lighter'; g.drawImage(lights, 0, 0); g.globalCompositeOperation = 'destination-in'; g.drawImage(day, 0, 0);
+  return cv;
+};
+// atlas pages: PG x PG, every sprite on a 4px grid with a clear gutter, so the game can also use them at half and quarter size
+const PG = 2048, GUT = 12, Q_DAY = 0.82, Q_LIGHTS = 0.62;
+const up4 = v => Math.ceil(v / 4) * 4;
 
 window.bake = async (only) => {
-  const frames = {}, t0 = performance.now();
-  sx = sy = shelf = 0; ag.clearRect(0, 0, AW, atlasH); mg.clearRect(0, 0, AW, atlasH);
+  const frames = {}, t0 = performance.now(), pages = [], lights = [], sizes = [];
+  window.PREV = [];
+  let page = null, sx = 0, sy = 0, shelf = 0;
+  const flush = () => {
+    if (!page) return;
+    const used = up4(sy + shelf), crop = c => { const o = document.createElement('canvas'); o.width = PG; o.height = used; o.getContext('2d').drawImage(c, 0, 0); return o; };
+    const A = crop(page.day), Nt = crop(page.lights);
+    pages.push(A.toDataURL('image/webp', Q_DAY)); lights.push(Nt.toDataURL('image/webp', Q_LIGHTS)); sizes.push([PG, used]);
+    window.PREV.push([A, Nt]); page = null;
+  };
+  const open = () => { const mk = () => { const c = document.createElement('canvas'); c.width = c.height = PG; return c; }; page = { day: mk(), lights: mk() }; const lg = page.lights.getContext('2d'); lg.fillStyle = '#000'; lg.fillRect(0, 0, PG, PG); sx = sy = shelf = 0; };
   const list = only ? RECIPES.filter(r => only.some(o => o.endsWith('*') ? r.key.startsWith(o.slice(0, -1)) : o.startsWith(':') ? r.key.includes(o) : r.key.split(':')[0] === o)) : RECIPES;
-  for (const rec of list) {
-    const root = await build(rec);
-    scene.add(root); scene.add(catcher);
-    await applyLook(root, rec, 'day'); renderer.shadowMap.needsUpdate = true; renderer.render(scene, cam);
-    const day = grab(), [bx, by, bw, bh] = bbox(day);
-    scene.remove(catcher); hemi.visible = sun.visible = false; renderer.toneMapping = THREE.NoToneMapping;
-    await applyLook(root, rec, 'mask'); renderer.render(scene, cam);
-    const mask = grab(); hemi.visible = sun.visible = true; renderer.toneMapping = THREE.NeutralToneMapping;
-    const proj = v => { v = v.project(cam); return [+(((v.x + 1) / 2 * W - CX) / SS).toFixed(1), +(((1 - v.y) / 2 * H - CY) / SS).toFixed(1)]; };
-    root.updateWorldMatrix(true, true);
-    const lights = (root.userData.lights || []).map(o => proj(o.getWorldPosition(new THREE.Vector3())));
-    const smoke = (root.userData.smoke || []).map(o => { o.updateWorldMatrix(true, true); const b = new THREE.Box3().setFromObject(o), v = new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2).project(cam);
-      return [+(((v.x + 1) / 2 * W - CX) / SS).toFixed(1), +(((1 - v.y) / 2 * H - CY) / SS).toFixed(1)]; });
-    scene.remove(root);
-    if (sx + bw > AW) { sx = 0; sy += shelf + 2; shelf = 0; }
-    const dc = document.createElement('canvas'); dc.width = W; dc.height = H; dc.getContext('2d').putImageData(day, 0, 0);
-    const mc = document.createElement('canvas'); mc.width = W; mc.height = H; mc.getContext('2d').putImageData(mask, 0, 0);
-    ag.drawImage(dc, bx, by, bw, bh, sx, sy, bw, bh); mg.drawImage(mc, bx, by, bw, bh, sx, sy, bw, bh);
-    // frame: atlas x,y,w,h (canvas px) and tile-centre offset in world px
-    (frames[rec.key.split(':')[0]] ||= []).push([sx, sy, bw, bh, (CX - bx) / SS, (CY - by) / SS, smoke, lights, rec.custom ? rec.custom[0] : '']);
-    sx += bw + 2; shelf = Math.max(shelf, bh);
+  const groups = new Map(); list.forEach(rec => { const k = rec.key.split(':')[0]; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(rec); });
+  let seed = 0;
+  for (const [gk, recs] of groups) {
+    const done = [];
+    for (const rec of recs) {
+      const root = await build(rec);
+      scene.add(root); scene.add(catcher);
+      await applyLook(root, rec, 'day'); renderer.shadowMap.needsUpdate = true; renderer.render(scene, cam);
+      const day = grab(), [bx, by, bw0, bh0] = bbox(day), bw = up4(bw0), bh = up4(bh0);
+      scene.remove(catcher); hemi.visible = sun.visible = false; renderer.toneMapping = THREE.NoToneMapping;
+      await applyLook(root, rec, 'mask'); renderer.render(scene, cam);
+      const mask = grab(); hemi.visible = sun.visible = true; renderer.toneMapping = THREE.NeutralToneMapping;
+      const proj = v => { v = v.project(cam); return [+(((v.x + 1) / 2 * W - CX) / SS).toFixed(1), +(((1 - v.y) / 2 * H - CY) / SS).toFixed(1)]; };
+      root.updateWorldMatrix(true, true);
+      const blink = (root.userData.lights || []).map(o => proj(o.getWorldPosition(new THREE.Vector3())));
+      const smoke = (root.userData.smoke || []).map(o => { o.updateWorldMatrix(true, true); const b = new THREE.Box3().setFromObject(o); return proj(new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2)); })
+        .concat((root.userData.puffs || []).map(o => proj(o.getWorldPosition(new THREE.Vector3()))));
+      scene.remove(root);
+      root.traverse(o => { if (o.isMesh && o.userData.custom) { o.geometry.dispose(); for (const m of [].concat(o.userData.orig || o.material, o.userData.maskMat || [])) { if (m.map) m.map.dispose(); m.dispose(); } } });
+      const dc = cut(day, bx, by, bw, bh);
+      done.push({ dc, nc: lightsOf(cut(mask, bx, by, bw, bh), ++seed), bw, bh, ox: (CX - bx) / SS, oy: (CY - by) / SS, smoke, blink, kind: rec.custom ? (rec.custom[0] === 'gen' ? rec.custom[1].kind : rec.custom[0]) : '' });
+    }
+    // tallest first keeps the shelves tight; the frame list stays in recipe order
+    const fl = frames[gk] = new Array(done.length);
+    done.map((d, i) => i).sort((a, b) => done[b].bh - done[a].bh || a - b).forEach(i => {
+      const d = done[i];
+      if (!page) open();
+      if (sx + d.bw > PG) { sx = 0; sy += shelf + GUT; shelf = 0; }
+      if (sy + d.bh > PG) { flush(); open(); }
+      page.day.getContext('2d').drawImage(d.dc, sx, sy); page.lights.getContext('2d').drawImage(d.nc, sx, sy);
+      // frame: page, x, y, w, h (atlas px) and the tile-centre offset in world px, then smoke and blinking-light spots and the kind of model
+      fl[i] = [pages.length, sx, sy, d.bw, d.bh, d.ox, d.oy, d.smoke, d.blink, d.kind];
+      sx += d.bw + GUT; shelf = Math.max(shelf, d.bh);
+    });
+    console.log(gk, recs.length, 'sprites, page', pages.length);
   }
-  const used = sy + shelf + 2;
-  const crop = (c) => { const o = document.createElement('canvas'); o.width = AW; o.height = used; o.getContext('2d').drawImage(c, 0, 0); return o; };
-  const A = crop(atlas), Mk = crop(matl);
-  // mask: store luminance as alpha of white so it is cheap to tint at runtime
-  const mgx = Mk.getContext('2d'), md = mgx.getImageData(0, 0, AW, used), q = md.data;
-  // mask: colour normalised to full brightness, strength in alpha (white = windows, colours = neon)
-  for (let i = 0; i < q.length; i += 4) { const m = Math.max(q[i], q[i + 1], q[i + 2]); if (m < 8) { q[i + 3] = 0; continue; } q[i + 3] = m * q[i + 3] / 255; for (let j = 0; j < 3; j++) q[i + j] = q[i + j] * 255 / m; }
-  mgx.putImageData(md, 0, 0);
-  console.log('baked', list.length, 'sprites in', Math.round(performance.now() - t0), 'ms, atlas', AW, 'x', used);
-  window.ATLAS = A; window.MASK = Mk;
-  return { frames, atlas: A.toDataURL('image/webp', 0.86), mask: Mk.toDataURL('image/webp', 0.78), size: [AW, used] };
+  flush();
+  console.log('baked', list.length, 'sprites in', Math.round(performance.now() - t0), 'ms on', pages.length, 'pages');
+  return { ss: SS, frames, pages, lights, sizes };
 };
 window.READY = true;
 </script></body></html>
