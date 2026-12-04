@@ -310,6 +310,7 @@ function newCity(seed) {
   }
   S = { grid, money: 3000, tick: 0, speed: 1, tod: 'auto', rank: 0, effects: [], news: [], stations: [], nextEvent: 14, tram: 0, subway: 0, mono: 0, airport: null, hq: 0, listed: 0, monu: 0, stad: 0, tow: 0, cbd: [], gond: [], funi: [] };
   S.seed = seed;
+  carveRiver(seed);
 }
 
 function save() { if (noSave) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
@@ -351,9 +352,10 @@ function computeStatic() {
     slopeArr[i] = o.every(v => Math.abs(v) < 0.01) ? null : o;
   }
   resetScene();
+  computeRiverStatic();
 }
 const vAt = (x, y) => vh[y * (N + 1) + x];
-const sloped = c => !c.w && (c.t === 'g' || c.t === 't' || c.t === 'r' || c.t === 'F' || (ZONE[c.t] && !c.l));
+const sloped = c => !c.w && (c.t === 'g' || c.t === 't' || c.t === 'r' || c.t === 'F' || c.t === 'X' || (ZONE[c.t] && !c.l));
 function cornerZ(x, y, k) {   // height of corner k (TL, TR, BR, BL) of a tile as drawn
   const c = at(x, y); if (!c) return -14;
   const sl = sloped(c) ? slopeArr[idx(x, y)] : null;
@@ -397,6 +399,7 @@ function computeMaps() {
     }
   }
   computeWalks();
+  computeEurope();
 }
 const CBD_POP = [1500, 30000, 80000];
 function updateCBD(quiet) {   // a new business district forms around the densest block of commerce
@@ -484,7 +487,7 @@ function levelCap(i, c) {
     case 'C': { const t = cbdMap[i]; return Math.min(popCapC(p), Math.max(3 + amen(i) + pedMap[i] + fwMap[i], [0, 0, 4, 5][t]), [3, 4, 4, 5][t], stats.edu < 0.5 ? 4 : 5); }
     case 'T': return Math.min(popCapC(p), 1 + amen(i) + pedMap[i]);
     case 'E': return p < 150 ? 1 : p < 600 ? 2 : p < 2000 ? 3 : 4;
-    case 'H': return p < 100 ? 1 : p < 500 ? 2 : 3;
+    case 'H': return otMap && otMap[i] ? (p < 100 ? 1 : 2) : p < 100 ? 1 : p < 500 ? 2 : 3;   // inside the walls: townhouses, never towers
     default: return p < 200 && !fwMap[i] ? 2 : 3;
   }
 }
@@ -497,6 +500,7 @@ function tick() {
   if (!S.tram && stats.pop >= 120 && roadList.length >= 12) { S.tram = 1; computeMaps(); news('🚋 A tramway now runs along the main streets'); }
   else if (S.tram && S.tick % 6 === 0 && tramWant() > tramLines.length) { const n = tramLines.length; computeMaps(); if (tramLines.length > n) news('🚋 A new tram line opens: ' + tramLines.length + ' lines now cross the city'); }
   cableways();
+  europeTick();
   if (!S.mono && stats.pop >= 4000) { S.mono = 1; computeMaps(); if (monoPath.length) news('🚝 A monorail now glides above the streets' + (S.airport ? ', out to the airport' : '')); else S.mono = 0; }
   if (!S.subway && stats.pop >= 1200) { S.subway = 1; news('🚇 The first subway stations have opened (press X to see the lines)'); }
   computeSubway();
@@ -537,6 +541,7 @@ function tick() {
 // cost (>= 0) if the tool can be used on this tile, otherwise -1
 function placeCost(id, c, x, y) {
   if (!c || c.t === 'A') return -1;
+  if (lockX(id, c, x, y)) return -1;
   if (c.h >= 5) {   // mountains: only roads, and they go in a tunnel
     if (id === 'doze') return c.t === 'r' ? COST.doze : -1;
     if (id !== 'road' && id !== 'bike' && id !== 'free') return -1;
@@ -634,6 +639,7 @@ function setTool(id) {
 }
 function describe(x, y) {
   const c = at(x, y), i = idx(x, y); if (!c) return '';
+  const xd = describeX(x, y, c, i); if (xd) return xd;
   if (ZONE[c.t]) {
     const t = c.t, bits = [];
     if (t === 'R' || t === 'H') bits.push((t === 'R' ? POP : HPOP)[c.l].toLocaleString() + ' residents');
@@ -2721,12 +2727,12 @@ function drawCar(c, front) {   // OX/OY already at the tile; front = car is on i
   }
 }
 
-const openSea = (x, y) => { const c = at(Math.round(x), Math.round(y)); return c && c.t === 'w'; };
+const openSea = (x, y) => { const c = at(Math.round(x), Math.round(y)); return c && c.t === 'w' && !c.rv; };
 function spawnBoat(b = {}) {
   if (!waterList.length) return null;
   for (let k = 0; k < 20; k++) {
     const i = waterList[Math.random() * waterList.length | 0];
-    if (S.grid[i].t !== 'w') continue;
+    if (S.grid[i].t !== 'w' || S.grid[i].rv) continue;
     b.x = i % N; b.y = (i - b.x) / N; b.d = DIRS[Math.random() * 4 | 0];
     b.type = ['yacht', 'junk', 'ferry', 'yacht', 'cargo', 'junk'][Math.random() * 6 | 0];
     b.sp = b.type === 'yacht' ? 0.0006 : 0.00032; b.ph = Math.random() * 6;
@@ -2749,6 +2755,7 @@ function updateBoats(dt) {
   }
 }
 function drawBoat(b, tx, ty) {
+  if (b.own) { b.own(b, tx, ty); return; }
   const cx = b.x - tx, cy = b.y - ty, d = b.d, bob = -3 + Math.sin(now / 600 + b.ph) * 0.5;
   // wake
   const wk = opt(cx, cy, d, -0.34, -3); ctx.fillStyle = `rgba(255,255,255,${0.28 * (1 - nightLive * 0.6)})`;
@@ -2874,6 +2881,7 @@ function drawGround(x, y, c, i) {
   const sf = sl ? clamp(1 + 0.02 * ((sl[1] + sl[2] - sl[0] - sl[3]) - (sl[3] + sl[2] - sl[0] - sl[1])) / 2, 0.82, 1.14) : 1;   // sunlit slopes face the upper left
 
   if (c.t === 'A') airportGround(c);
+  else if (XG[c.t]) XG[c.t](x, y, c, i, z, sf);
   else if (c.w) {
     gtop(K(SEA, 0.93), -3);   // the swell, sparkles and reflections are drawn live on top: see groundFx
     if (c.t === 'r') {   // bridge deck
@@ -2929,6 +2937,7 @@ function drawGround(x, y, c, i) {
       }
     }
   }
+  if (xgr[i]) drawXGround(x, y, c, i, z, sl);
   SLP = null;
 }
 // what moves on the ground, drawn over the cached ground every frame: the swell of the sea, sparkles, neon
@@ -3130,6 +3139,7 @@ function drawObjects(x, y, c, i) {
   SLP = null;
   if (monoSet[i]) drawMonoTrack(x, y, i);
   const cb = carB[i]; if (cb && !c.tn && !LOD && !STATIC) { OY -= z; for (const e of cb) { SLP = e[0] === 'mono' ? null : sl; e[0] === 'tram' ? drawTram(e) : e[0] === 'mono' ? drawMono(e, i) : drawCar(e[0], e[1]); } OY += z; SLP = null; }
+  if (xobj[i]) drawXObj(x, y, c, i, z, sl);
   if (walkSet[i]) { SLP = sl; drawWalk(i, z); SLP = null; }
   const bb = boatB[i]; if (bb && !STATIC) for (const b of bb) drawBoat(b, x, y);
   const kb = skyB[i]; if (kb && !STATIC) for (const e of kb) drawCable(e);
@@ -3287,11 +3297,12 @@ function tileInfo() {   // per tile: how far its object rises above the ground, 
     else if (t === 'S') h = frameTop('S', c.v) + 24;
     else if (t === 'V') h = frameTop('V', c.v) + 12;
     else if (t === 'L') h = Math.max(150, frameTop('L', MONU[c.v % MONU.length].bk || 0) + 12);
+    else if (XTOP[t]) h = XTOP[t];
     else if (t === 'Q') h = 220; else if (t === 'K' || t === 'A') h = 100; else if (t === 'p' || t === 'M') h = 66;
     else if (t === 'r') h = monoSet[i] ? MH + 40 : 34;
     if (i === peakI) h = Math.max(h, 76);
     if (monoSet[i]) h = Math.max(h, MH + 40);
-    if (c.w && t === 'w' && calm(x + 1, y) && calm(x, y + 1) && calm(x + 1, y + 1)) f = 1 | ((x * 7 + y * 13) % 5 === 0 ? 2 : 0) | (shore[i] && (x * 5 + y * 3) % 2 === 0 ? 4 : 0);
+    if (c.w && t === 'w' && !c.rv && calm(x + 1, y) && calm(x, y + 1) && calm(x + 1, y + 1)) f = 1 | ((x * 7 + y * 13) % 5 === 0 ? 2 : 0) | (shore[i] && (x * 5 + y * 3) % 2 === 0 ? 4 : 0);
     dTop[i] = Math.max(objTop[i], h + 10); objTop[i] = h + 10; wfx[i] = f;
   }
   for (let i = 0; i < M; i++) {   // streets that nothing in front hides, for effects drawn over the cached city
@@ -3313,7 +3324,7 @@ function scanScene() {   // find the tiles that changed since the last look and 
   const changed = [];
   for (let i = 0; i < M; i++) {
     const c = S.grid[i];
-    const h = ((((c.t.charCodeAt(0) * 31 + (c.l | 0)) * 31 + (c.v | 0)) * 31 + (c.d ? 1 : 0) + (c.tn ? 2 : 0) + (access[i] ? 4 : 0) + tramSet[i] * 8 + monoSet[i] * 32 + stationSet[i] * 128 + (i === peakI ? 256 : 0) + (c.sc ? 512 : 0)) * 31 + walkSet[i] + 1) | 0;
+    const h = ((((c.t.charCodeAt(0) * 31 + (c.l | 0)) * 31 + (c.v | 0)) * 31 + (c.d ? 1 : 0) + (c.tn ? 2 : 0) + (access[i] ? 4 : 0) + tramSet[i] * 8 + monoSet[i] * 32 + stationSet[i] * 128 + (i === peakI ? 256 : 0) + (c.sc ? 512 : 0) + xsig[i] * 1024) * 31 + walkSet[i] + 1) | 0;
     if (h !== sig[i]) { sig[i] = h; tsp[i] = null; changed.push(i); }
   }
   if (!changed.length) return;
@@ -3442,6 +3453,7 @@ function draw(dt) {
     }
     bucketMonos(); bucketCables(); bucketFuni();
     for (const b of boats) { const bx = Math.round(b.x + 0.3), by = Math.round(b.y + 0.3); if (inb(bx, by)) bucket(boatB, idx(bx, by), b); }
+    bucketEurope();
   }
 
   const vx0 = -cam.x / zoom - 50, vx1 = (W - cam.x) / zoom + 50, vy0 = -cam.y / zoom - 40, vy1 = (H - cam.y) / zoom + (flat ? 40 : 400);
@@ -3452,6 +3464,7 @@ function draw(dt) {
   if (flat) {
     drawScene(1, ti); groundFx(vis); wetFx(vis, true);
     for (const b of boats) { const bx = Math.round(b.x + 0.3), by = Math.round(b.y + 0.3); if (inb(bx, by) && !boatHidden(bx, by)) { OX = (bx - by) * HW; OY = (bx + by) * HH; drawBoat(b, bx, by); } }
+    drawEuropeFlat();
     for (const i of fires.keys()) { const x = i % N, y = (i - x) / N; drawFire((x - y) * HW, (x + y) * HH - ztop(S.grid[i]), i); }
   } else {
     if (ti >= 0) drawScene(0, ti);
@@ -3474,6 +3487,7 @@ function draw(dt) {
   if (xray) drawSubwayMap();
   drawFlight();
   drawHeli();
+  drawEuropeSky(dt);
   drawFireworks(dt);
   drawSkyWeather();
   drawScreenWeather(dt);
@@ -3558,22 +3572,41 @@ function drawStation(z) {   // subway entrance
   prism(-0.47, 0.37, -0.36, 0.47, z, z + 1.6, '#8b929c', '#2b3442');
   ln(K('#59606b'), 0.9, pj(-0.34, 0.47, z), pj(-0.34, 0.47, z + 9));
   const p = pj(-0.34, 0.47, z + 10.5);
-  if (nightLive > 0.3) drawGlow(p[0], p[1], 9, 9, 'rgba(255,61,129,.9)', nightLive);
-  circle(nightLive > 0.3 ? '#ff3d81' : K('#d43c6f'), p[0], p[1], 2.3); ctx.fillStyle = nightLive > 0.3 ? '#ffffff' : K('#ffffff'); ctx.fillRect(p[0] - 2.8, p[1] - 0.6, 5.6, 1.2);
+  metroSign(p[0], p[1], 2.6);
 }
-function drawSubwayMap() {   // shown in see-through mode
+function drawSubwayMap() {   // shown in see-through mode: a metro diagram, one colour per line
   const st = S.stations || []; if (st.length < 2) return;
   const pos = i => { const x = i % N, y = (i - x) / N; return [(x - y) * HW, (x + y) * HH - ztop(S.grid[i])]; };
-  const lines = [[...st].sort((a, b) => (a % N - (a / N | 0)) - (b % N - (b / N | 0))), st.length >= 5 ? [...st].sort((a, b) => (a % N + (a / N | 0)) - (b % N + (b / N | 0))) : null];
-  lines.forEach((l, k) => {
-    if (!l) return;
-    const pts = l.map(pos), col = k ? '#22e3ff' : '#ff3d81';
-    ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.globalAlpha = 0.85;
-    ctx.beginPath(); pts.forEach((p, j) => j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); ctx.globalAlpha = 1;
-    for (const p of pts) { circle('#ffffff', p[0], p[1], 4); circle(col, p[0], p[1], 2.4); }
-    const u = (now / 2600 + k * 0.4) % (pts.length - 1), j = Math.floor(u), f = u - j, a = pts[j], b = pts[j + 1];
-    circle('#ffffff', a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, 3);
+  const lines = metroLines(st), cnt = new Map();
+  for (const l of lines) for (const i of l) cnt.set(i, (cnt.get(i) || 0) + 1);
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const routes = lines.map((l, k) => {   // diagonals then straight runs, like the map on the station wall; lines sharing a stretch run side by side
+    const o = (k - (lines.length - 1) / 2) * 3.4, pts = l.map(pos), out = [[pts[0][0] + o, pts[0][1]]];
+    for (let j = 1; j < pts.length; j++) { const [ax, ay] = pts[j - 1], [bx, by] = pts[j], dx = bx - ax, dy = by - ay, m = Math.min(Math.abs(dx), Math.abs(dy)); out.push([ax + Math.sign(dx) * m + o, ay + Math.sign(dy) * m], [bx + o, by]); }
+    return out;
   });
+  for (const w of [8, 0]) routes.forEach((pts, k) => {
+    ctx.strokeStyle = w ? 'rgba(255,255,255,.92)' : MCOL[k % MCOL.length]; ctx.lineWidth = w || 4.6; ctx.globalAlpha = w ? 0.9 : 1;
+    ctx.beginPath(); pts.forEach((p, j) => j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
+  for (const i of st) {
+    const [x, y] = pos(i), n = cnt.get(i) || 1, k = lines.findIndex(l => l.includes(i));
+    if (n > 1) { ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#1b1f2a'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(x, y, 3 + n * 2, 5, 0, 0, 6.3); ctx.fill(); ctx.stroke(); }
+    else { circle('#ffffff', x, y, 4.4); circle(MCOL[Math.max(0, k) % MCOL.length], x, y, 2.6); }
+  }
+  ctx.font = 'bold 7px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  routes.forEach((pts, k) => {
+    const [x, y] = pts[0]; circle('#ffffff', x - 10, y - 9, 6.2); circle(MCOL[k % MCOL.length], x - 10, y - 9, 5.2); ctx.fillStyle = '#ffffff'; ctx.fillText('M' + (k + 1), x - 10, y - 8.6);
+    const seg = [], tot = pts.reduce((s, p, j) => { if (j) { const d = Math.hypot(p[0] - pts[j - 1][0], p[1] - pts[j - 1][1]); seg.push(d); return s + d; } return s; }, 0);
+    for (const ph of [0, 0.5]) {   // trains running the line
+      let u = ((now / 1000 * 60 / Math.max(1, tot) + ph + k * 0.23) % 1) * tot, j = 0;
+      while (j < seg.length - 1 && u > seg[j]) { u -= seg[j]; j++; }
+      const a = pts[j], b = pts[j + 1] || a, f = seg[j] ? clamp(u / seg[j], 0, 1) : 0;
+      circle('#1b1f2a', a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, 2.6); circle('#ffffff', a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, 1.4);
+    }
+  });
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; ctx.lineCap = 'butt';
 }
 
 // ---- monorail: an elevated line over the streets, from the busiest downtown block out to the airport
@@ -3657,8 +3690,7 @@ function drawPortal(z) {   // subway exit set into a tower podium
   ctx.fillStyle = nightLive > 0.3 ? '#fff2c8' : K('#9fb3c8'); ctx.fillRect(p[0] - 3, p[1] - 2.5, 6, 5);
   const s = pj(0.3, 0.56, z + 11);
   ln(K('#59606b'), 0.8, pj(0.3, 0.56, z), s);
-  if (nightLive > 0.3) drawGlow(s[0], s[1], 9, 9, 'rgba(255,61,81,.9)', nightLive);
-  circle(nightLive > 0.3 ? '#ff3d51' : K('#d7263d'), s[0], s[1], 2.3); ctx.fillStyle = '#ffffff'; ctx.fillRect(s[0] - 1.6, s[1] - 1.4, 3.2, 0.7); ctx.fillRect(s[0] - 1.6, s[1] + 0.7, 3.2, 0.7); ctx.fillRect(s[0] - 0.35, s[1] - 1.4, 0.7, 2.8);
+  metroSign(s[0], s[1], 2.6);
 }
 
 function buildAirport() {   // reclaimed from the sea, as close to the city as it fits
@@ -3666,7 +3698,7 @@ function buildAirport() {   // reclaimed from the sea, as close to the city as i
     let best = null;
     for (let y = 0; y <= N - 3; y++) for (let x = 0; x <= N - len; x++) {
       let ok = true, sc = 0;
-      for (let j = 0; j < 3 && ok; j++) for (let k = 0; k < len; k++) { const i = idx(x + k, y + j); if (S.grid[i].t !== 'w') { ok = false; break; } sc += shore[i]; }
+      for (let j = 0; j < 3 && ok; j++) for (let k = 0; k < len; k++) { const i = idx(x + k, y + j); if (S.grid[i].t !== 'w' || S.grid[i].rv) { ok = false; break; } sc += shore[i]; }
       if (ok && (!best || sc > best.sc)) best = { x, y, len, sc };
     }
     if (best) {
@@ -3960,7 +3992,7 @@ function news(msg) {
 }
 function renderNews() {
   const fx = (S.effects || []).map(e => `<span class="fx">${e.name} · ${Math.max(1, e.until - S.tick)} mo</span>`).join('');
-  const tr = [S.tram && '🚋 Tram' + (tramLines.length > 1 ? ' ×' + tramLines.length : ''), (S.gond || []).length && '🚡 Gondola', (S.funi || []).length && '🚞 Funicular', S.subway && '🚇 Subway', S.airport && '✈️ Airport', S.listed && '🏛️ Heritage site'].filter(Boolean).map(t => `<span class="fx tr">${t}</span>`).join('');
+  const tr = [S.tram && '🚋 Tram' + (tramLines.length > 1 ? ' ×' + tramLines.length : ''), (S.gond || []).length && '🚡 Gondola', (S.funi || []).length && '🚞 Funicular', S.subway && '🚇 Subway', S.airport && '✈️ Airport', S.rail && '🚆 Railway', S.port && '⚓ Port', S.listed && '🏛️ Heritage site'].filter(Boolean).map(t => `<span class="fx tr">${t}</span>`).join('');
   const items = (S.news || []).map(n => `<div class="nw"><small>${MONTHS[n.t % 12]} Y${1 + Math.floor(n.t / 12)}</small>${n.msg}</div>`).join('');
   const el = $('news'); el.innerHTML = (fx || tr ? `<div class="fxs">${tr}${fx}</div>` : '') + items; el.style.display = fx || tr || items ? '' : 'none';
 }
@@ -4090,7 +4122,7 @@ function autoPlan(seed) {
   const r = rng(seed & 0xffffff), free = c => (c.t === 'g' || c.t === 't') && !c.w && c.h < 5;
   const coast = new Uint8Array(M);
   let sx = 0, sy = 0, n = 0;
-  S.grid.forEach((c, i) => { const x = i % N, y = (i - x) / N; if (c.w) stamp(coast, x, y, 2); else if (c.h === 0) { sx += x; sy += y; n++; } });
+  S.grid.forEach((c, i) => { const x = i % N, y = (i - x) / N; if (c.w) stamp(coast, x, y, 2); else if (c.h === 0 && !c.vl) { sx += x; sy += y; n++; } });
   const cx = sx / Math.max(1, n), cy = sy / Math.max(1, n), hx = cx - 3.5, hy = cy - 3.5, side = r() < 0.5 ? 1 : -1;
   let c2 = null;   // a second downtown across town, on the flattest open ground
   S.grid.forEach((c, i) => {
@@ -4157,11 +4189,12 @@ function autoPlan(seed) {
   };
   // one straight freeway past the docks, as before
   const fwLine = Math.round(N * 0.72 + (r() - 0.5) * 6);
-  for (let k = 0; k < N; k++) { const x = side > 0 ? fwLine : k, y = side > 0 ? k : fwLine, c = at(x, y); if (free(c)) { rd[idx(x, y)] = 2; reach(x, y); } }
+  for (let k = 0; k < N; k++) { const x = side > 0 ? fwLine : k, y = side > 0 ? k : fwLine, c = at(x, y); if (free(c) || (c && c.rv && c.t === 'w')) { rd[idx(x, y)] = 2; reach(x, y); } }
   ring(4.2, 3, 0.07); ring(11 + r() * 2, 1, 0.1); ring(21 + r() * 4, 0, 0.09);
   const nrad = 7 + (r() * 3 | 0), a0 = r() * 6.28;
   for (let k = 0; k < nrad; k++) { const a = a0 + (k + (r() - 0.5) * 0.5) / nrad * 6.2832; walk(Math.round(hx + Math.cos(a) * 2), Math.round(hy + Math.sin(a) * 2), a, 70, k % 2 ? 1 : 0, 0.22, false); }
   if (c2) for (let k = 0; k < 5; k++) { const a = r() * 6.28 + k * 1.2566; walk(c2[0], c2[1], a, 26, k % 2, 0.25, false); }
+  europeStreets({ r, hx, hy, cx, cy, rd, lay, walk, free, isRd, tun });
   // lanes: grow a street towards any land that is still too far from one
   const todo = []; S.grid.forEach((c, i) => { if (free(c)) todo.push(i); });
   for (let k = todo.length - 1; k > 0; k--) { const j = r() * (k + 1) | 0, t = todo[k]; todo[k] = todo[j]; todo[j] = t; }
@@ -4195,6 +4228,7 @@ function autoPlan(seed) {
     if (!cover[i]) t = c.t === 't' || q < 0.5 ? 't' : 'g';   // out of reach of any street: leave it wild
     c.t = t; c.l = 0;
   });
+  europeZones({ r, hx, hy, cx, cy });
   // keep homes away from industry
   const ind = new Uint8Array(M);
   S.grid.forEach((c, i) => { if (c.t === 'I') stamp(ind, i % N, i / N | 0, 2); });
@@ -4233,7 +4267,7 @@ function autoPlan(seed) {
     }
   }
   const spots = [];
-  S.grid.forEach((c, i) => { const x = i % N, y = (i - x) / N; if (placeCost('marina', c, x, y) >= 0) spots.push([Math.hypot(x - cx, y - cy), x, y]); });
+  S.grid.forEach((c, i) => { const x = i % N, y = (i - x) / N; if (placeCost('marina', c, x, y) >= 0 && !c.rv) spots.push([Math.hypot(x - cx, y - cy), x, y]); });
   spots.sort((a, b) => a[0] - b[0]);
   const placed = [];
   for (const [, x, y] of spots) { if (placed.length >= 4) break; if (placed.every(p => Math.max(Math.abs(p[0] - x), Math.abs(p[1] - y)) >= 3)) { at(x, y).t = 'M'; placed.push([x, y]); } }
@@ -4260,6 +4294,1042 @@ function demoCity() {
   refresh(); centerCamera();
   for (let k = 0; k < 400; k++) { updateCars(16); updateBoats(16); updateTrams(16); updateMonos(16); }
   flight.ph = 'takeoff'; flight.u = S.airport ? S.airport.len * 0.75 : 0; flight.v = 0.008;
+  europeDemo();
+}
+
+// =====================================================================
+//  ===== Europe: a river and canals, the walled old town, squares, harbour, railway, metro lines, bike-share, jets =====
+// =====================================================================
+// New tiles: W city wall (l = which neighbours it joins, v = 1 tower), D cathedral (2x2, l = part as for the stadium),
+// P square with a fountain (v = look), X railway (v = platform 1-4 at the station, + 8 under the great hall; tn = tunnel;
+// w = bridge over the river), Z station building (l = part, v = direction of the tracks + 4 * hall level),
+// U harbour (l = 0 container yard, 1 crane quay, 2 ferry terminal, 3 lighthouse, 4 ferry landing, 5 ferry berth;
+// v = direction of open water + 4 * place along the quay).
+// Flags: water rv = 1 river / 2 canal; land vl = valley floor the river carved; road gt = city gate, rx = level crossing.
+// S.river, S.canals: tile paths the boats follow; S.ot = { x, y, R } the walled town; S.rail = { path, st, lv }; S.port.
+Object.assign(BUILT, { W: 1, D: 1, P: 1, X: 1, Z: 1, U: 1 });
+const quaySide = new Uint8Array(M), xobj = new Uint8Array(M), xgr = new Uint8Array(M), xsig = new Int32Array(M), otMap = new Uint8Array(M);
+const railIdx = new Int16Array(M).fill(-1), railB = new Array(M).fill(null);
+const XTOP = { W: 40, D: 200, P: 40, X: 46, Z: 72, U: 130 }, XLOCK = { W: 1, D: 1, X: 1, Z: 1, U: 1 };
+const CARL = 0.8, MCOL = ['#e2231a', '#0072bc', '#00a651', '#f7a800', '#a05eb5'];
+let barges = [], trains = [], ferries = [], jet = null, jetT = 9000, trainT = 2500, metroKey = '', metroL = [];
+const smCache = new Map();
+const dirIdx = (dx, dy) => dx > 0 ? 0 : dx < 0 ? 1 : dy > 0 ? 2 : 3;
+const dirOf = (a, b) => [b % N - a % N, (b / N | 0) - (a / N | 0)];
+const otIn = (x, y) => { const o = S.ot; return !!o && (x - o.x) ** 2 + ((y - o.y) / 0.92) ** 2 < (o.R - 0.75) ** 2; };
+
+// ---- the river: from the mountains down to the sea, past the old town -------------------------------------------
+function carveRiver(seed) {
+  const r = rng((seed * 7 + 12345) | 0), G = S.grid, s1 = 2 * N - 2;
+  let sx = 0, sy = 0, n = 0;   // where autoPlan will put the old town: the middle of the low coast
+  G.forEach((c, i) => { if (!c.w && c.h === 0) { sx += i % N; sy += i / N | 0; n++; } });
+  const hx = sx / Math.max(1, n) - 3.5, hy = sy / Math.max(1, n) - 3.5;
+  const A1 = 4 + r() * 4, L1 = 34 + r() * 14, P1 = r() * 6.28, A2 = 1.2 + r() * 1.6, L2 = 13 + r() * 6, P2 = r() * 6.28;
+  const U = (s, u0) => u0 + A1 * Math.sin(s / L1 * 6.283 + P1) + A2 * Math.sin(s / L2 * 6.283 + P2);
+  let best = null;
+  for (let u0 = -60; u0 <= 60; u0 += 2) {   // pick the course: low ground, and close by (not through) the old town
+    let cost = 0, dmin = 1e9, sm = -1, inMap = false;
+    for (let s = 0; s <= s1; s++) {
+      const u = U(s, u0), x = Math.round((s + u) / 2), y = Math.round((s - u) / 2);
+      if (!inb(x, y)) { if (inMap) { cost = 1e9; break; } continue; }
+      inMap = true; const c = G[idx(x, y)];
+      if (c.w) { sm = s; break; }
+      cost += c.h * c.h * 0.4 + 1; dmin = Math.min(dmin, Math.hypot(x - hx, y - hy));
+    }
+    if (sm < 0 || cost >= 1e9 || sm < 60) continue;
+    cost += dmin < 7.5 ? (7.5 - dmin) * 300 : dmin > 13 ? (dmin - 13) * 25 : 0;
+    if (!best || cost < best.cost) best = { cost, u0, sm };
+  }
+  if (!best) return;
+  const sea0 = G.map(c => c.w), wet = new Uint8Array(M), path = [];
+  let px = -9, py = -9, extra = 0;
+  const push = (x, y) => { const i = idx(x, y); if (path[path.length - 1] !== i) { path.push(i); wet[i] = 1; if (sea0[i]) extra++; } };
+  for (let s = 0; s <= s1 && extra < 6; s += 0.25) {
+    const u = U(s, best.u0), fx = (s + u) / 2, fy = (s - u) / 2, x = Math.round(fx), y = Math.round(fy);
+    if (!inb(x, y)) { if (path.length) break; continue; }
+    if (x !== px || y !== py) { if (px >= 0 && x !== px && y !== py) push(x, py); push(x, y); px = x; py = y; }
+    if (extra) continue;
+    const d = s / s1, hw = d < 0.3 ? 0.5 : d < 0.46 ? 0.8 : 1.1 + Math.max(0, (s - best.sm + 12) / 12) * 0.6;   // wider downstream, an estuary at the mouth
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const tx = x + dx, ty = y + dy; if (inb(tx, ty) && Math.hypot(tx - fx, ty - fy) <= hw) wet[idx(tx, ty)] = 1; }
+  }
+  for (let i = 0; i < M; i++) if (wet[i] && !sea0[i]) Object.assign(G[i], { t: 'w', w: true, h: 0, l: 0, rv: 1 });
+  // the valley it has cut: banks at the water's level, rising one step a tile
+  const dist = new Int8Array(M).fill(-1), q = [];
+  G.forEach((c, i) => { if (c.rv) { dist[i] = 0; q.push(i); } });
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], x = i % N, y = (i - x) / N; if (dist[i] >= 9) continue;
+    for (const [dx, dy] of DIRS) { if (!inb(x + dx, y + dy)) continue; const j = idx(x + dx, y + dy); if (dist[j] < 0 && !G[j].w) { dist[j] = dist[i] + 1; q.push(j); } }
+  }
+  for (const i of q) {
+    const c = G[i]; if (c.w) continue;
+    const hv = Math.max(0, Math.round((dist[i] - 1.5) * 0.9));
+    if (hv < c.h) { if (!hv) c.vl = 1; if (c.t === 't' && c.h >= 5 && r() > (0.1 + hv * 0.1) / 0.85) c.t = 'g'; c.h = hv; }
+  }
+  S.river = path; S.canals = [];
+}
+// after the terrain is known: which land tiles face the river, and no sandy beaches on its banks
+function computeRiverStatic() {
+  quaySide.fill(0); smCache.clear(); barges = []; trains = []; ferries = []; metroKey = '';
+  for (let i = 0; i < M; i++) {
+    const c = S.grid[i]; if (c.w) continue;
+    const x = i % N, y = (i - x) / N; let q = 0, sea = 0;
+    DIRS.forEach(([dx, dy], k) => { const n = at(x + dx, y + dy); if (n && n.w) { if (n.rv) q |= 1 << k; else if (n.t === 'w') sea = 1; } });
+    quaySide[i] = q; if (q && !sea) beach[i] = 0;
+  }
+}
+const devd = c => c.t !== 'g' && c.t !== 't';
+const dockAt = (x, y) => (x * 7 + y * 13) % 11 === 0 && ((isRoad(x + 1, y) && isRoad(x - 1, y) && !isRoad(x, y + 1) && !isRoad(x, y - 1)) || (isRoad(x, y + 1) && isRoad(x, y - 1) && !isRoad(x + 1, y) && !isRoad(x - 1, y)));
+// per tile, after every change of the map: what to draw, the scene-cache signature, the amenities the new places bring
+function computeEurope() {
+  xobj.fill(0); xgr.fill(0); otMap.fill(0); railIdx.fill(-1);
+  const G = S.grid;
+  if (S.rail) S.rail.path.forEach((i, k) => { railIdx[i] = k; });
+  for (let i = 0; i < M; i++) {
+    const c = G[i], t = c.t, x = i % N, y = (i - x) / N;
+    let o = 0, g = 0, s = 0;
+    if (S.ot && otIn(x, y)) otMap[i] = 1;
+    if (XTOP[t]) o = 1;
+    if (t === 'W') { let m = 0; DIRS.forEach(([dx, dy], k) => { const n = at(x + dx, y + dy); if (n && (n.t === 'W' || (n.t === 'r' && n.gt))) m |= 1 << k; }); c.l = m; }
+    else if (t === 'r') {
+      if (c.gt) { o = 1; s |= 1; }
+      if (c.rx && railIdx[i] >= 0) { o = 1; s |= 2; if (c.l !== 2) g |= 8; }
+      if (c.l === 1 && !c.w && !c.tn && tramSet[i] !== 2 && !S.stations.includes(i) && dockAt(x, y)) { o = 1; s |= 4; }
+    }
+    else if (t === 'w' && c.rv) g |= 4;
+    if (quaySide[i] && devd(c) && !c.tn) { g |= 2; s |= 8 + quaySide[i] * 16; }
+    xobj[i] = o; xgr[i] = g; xsig[i] = s;
+    if (t === 'P') stamp(parkMap, x, y, 2);
+    else if (t === 'D') { stamp(lmMap, x, y, 6); stamp(herMap, x, y, 4); }
+    else if (t === 'Z') stamp(transitMap, x, y, 4);
+    else if (t === 'U' && c.l === 3) stamp(lmMap, x, y, 4);
+  }
+}
+
+// ---- the plan: canals, the city wall and its gates, bridges every few hundred metres, the railway ---------------------
+function ringTiles(hx, hy, R) {   // a closed loop of tiles around a centre, one step at a time
+  const out = [], n = Math.ceil(R * 10); let px = null, py = null;
+  const add = (x, y) => { if (!inb(x, y)) return; const i = idx(x, y); if (out[out.length - 1] !== i && out[0] !== i) out.push(i); };
+  for (let k = 0; k <= n; k++) {
+    const a = k / n * 6.2832, tx = Math.round(hx + Math.cos(a) * R), ty = Math.round(hy + Math.sin(a) * R * 0.92);
+    if (px === null) { px = tx; py = ty; add(px, py); continue; }
+    while (px !== tx || py !== ty) { if (px !== tx && (py === ty || (k & 1))) px += Math.sign(tx - px); else py += Math.sign(ty - py); add(px, py); }
+  }
+  return out;
+}
+function europeStreets(P) {   // called by autoPlan once the rings and avenues are laid, before the lanes fill in
+  const { hx, hy, rd, free } = P, G = S.grid;
+  if (!S.ot) {
+    const R = 6.2; S.ot = { x: Math.round(hx * 100) / 100, y: Math.round(hy * 100) / 100, R };
+    digCanals(P, R);
+    const loop = ringTiles(hx, hy, R), onLoop = new Set(loop);
+    for (const i of loop) {
+      const c = G[i];
+      if (rd[i] >= 0 || c.t === 'r') { if (!c.w) c.gt = 1; }
+      else if (free(c)) Object.assign(c, { t: 'W', l: 0, v: 0, d: 0 });
+    }
+    for (let i = 0; i < M; i++) if (rd[i] >= 0 && (otIn(i % N, i / N | 0) || G[i].gt)) rd[i] = 3;   // lanes for walking inside the walls
+    loop.forEach((i, k) => {   // towers beside every opening, and every few steps along the wall
+      const c = G[i]; if (c.t !== 'W') return;
+      const x = i % N, y = (i - x) / N, open = DIRS.some(([dx, dy]) => { if (!inb(x + dx, y + dy)) return false; const j = idx(x + dx, y + dy); return onLoop.has(j) && G[j].t !== 'W'; });
+      if (open || k % 5 === 0) c.v = 1;
+    });
+  }
+  riverCrossings(P);
+  if (!S.rail) planRail(P);
+}
+function digCanals(P, R) {   // one or two straight canals from the river or the harbour up to the old town
+  const { hx, hy, rd, free, isRd } = P, G = S.grid, segs = [];
+  for (const [dx, dy] of DIRS) for (const off of [-2, 2]) {
+    const ox = Math.round(hx + dx * (R + 1.5) - dy * off), oy = Math.round(hy + dy * (R * 0.92 + 1.5) + dx * off), seg = [];
+    let end = -1;
+    for (let k = 0; k < 16; k++) {
+      const x = ox + dx * k, y = oy + dy * k; if (!inb(x, y)) break;
+      const i = idx(x, y), c = G[i];
+      if (c.w) { if (c.t === 'w') end = i; break; }
+      if (c.h > 1 || !(free(c) || rd[i] >= 0)) break;
+      if (rd[i] >= 0 && (isRd(x + dx, y + dy) || isRd(x - dx, y - dy))) break;   // a street running along it
+      seg.push(i);
+    }
+    if (end >= 0 && seg.length >= 3) segs.push({ seg, end, k: dirIdx(dx, dy) });
+  }
+  segs.sort((a, b) => a.seg.length - b.seg.length);
+  S.canals = []; const used = [];
+  for (const s of segs) {
+    if (S.canals.length >= 2 || used.includes(s.k)) continue;
+    used.push(s.k);
+    for (const i of s.seg) Object.assign(G[i], { t: 'w', w: true, h: 0, l: 0, rv: 2 });
+    S.canals.push([s.end, ...s.seg.slice().reverse()]);
+  }
+}
+function riverCrossings(P) {   // both banks get built up: a bridge at least every ten tiles or so
+  const { rd } = P, G = S.grid, path = S.river; if (!path || path.length < 8) return;
+  const bridge = i => G[i].w && (rd[i] >= 0 || G[i].t === 'r' || G[i].t === 'X');
+  const near = i => { const x = i % N, y = (i - x) / N; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (inb(x + dx, y + dy) && bridge(idx(x + dx, y + dy))) return true; return false; };
+  let last = -4;
+  for (let k = 0; k < path.length; k++) {
+    const i = path[k]; if (!G[i].rv) continue;
+    if (near(i)) { last = k; continue; }
+    if (k - last < 9) continue;
+    const a = path[Math.max(0, k - 2)], b = path[Math.min(path.length - 1, k + 2)], fx = Math.abs(b % N - a % N), fy = Math.abs((b / N | 0) - (a / N | 0));
+    for (const [ax, ay] of fx >= fy ? [[0, 1], [1, 0]] : [[1, 0], [0, 1]]) if (crossAt(i, ax, ay, P)) { last = k; break; }
+  }
+}
+function crossAt(i, ax, ay, P) {
+  const { rd, free, isRd, lay } = P, G = S.grid, x = i % N, y = (i - x) / N;
+  const wet = k => { const tx = x + ax * k, ty = y + ay * k; return inb(tx, ty) && G[idx(tx, ty)].w; };
+  let w1 = 0, w2 = 0;
+  while (w1 < 5 && wet(-w1 - 1)) w1++;
+  while (w2 < 5 && wet(w2 + 1)) w2++;
+  if (w1 + w2 + 1 > 4) return false;
+  for (let k = -w1; k <= w2; k++) { const c = G[idx(x + ax * k, y + ay * k)]; if (!c.rv || c.t !== 'w') return false; }
+  const ends = [[x - ax * (w1 + 1), y - ay * (w1 + 1), -1], [x + ax * (w2 + 1), y + ay * (w2 + 1), 1]];
+  for (const [ex, ey] of ends) { if (!inb(ex, ey)) return false; const c = G[idx(ex, ey)]; if (!(isRd(ex, ey) || (free(c) && c.h <= 2))) return false; }
+  for (let k = -w1; k <= w2; k++) rd[idx(x + ax * k, y + ay * k)] = 0;
+  for (const [ex, ey, s] of ends) {
+    let px = ex, py = ey;
+    for (let k = 0; k < 9 && inb(px, py) && !isRd(px, py) && free(G[idx(px, py)]); k++) { lay(px, py, 0, true); px += ax * s; py += ay * s; }
+  }
+  return true;
+}
+function planRail(P) {   // a through station just outside the old town, and a double track out to the edges of the map
+  const { hx, hy, rd, free, tun } = P, G = S.grid, R = S.ot ? S.ot.R : 6;
+  const road = i => rd[i] >= 0 || G[i].t === 'r', ok = i => free(G[i]) && rd[i] < 0 && !tun[i];
+  const cands = [];
+  for (let y = 4; y < N - 4; y++) for (let x = 4; x < N - 4; x++) {
+    const d = Math.hypot(x - hx, y - hy); if (d < R + 4 || d > R + 14) continue;
+    for (let ax = 0; ax < 2; ax++) for (const sd of [1, -1]) {
+      const a = ax ? [0, 1] : [1, 0], pp = ax ? [sd, 0] : [0, sd], T = [], B = [], h0 = G[idx(x, y)].h;
+      let good = h0 < 4;
+      for (let k = -2; k <= 1 && good; k++) {
+        const tx = x + a[0] * k, ty = y + a[1] * k, bx = tx + pp[0], by = ty + pp[1];
+        if (!inb(bx, by)) { good = false; break; }
+        const ti = idx(tx, ty), bi = idx(bx, by);
+        if (!ok(ti) || !ok(bi) || G[ti].h !== h0 || G[bi].h !== h0) good = false;
+        T.push(ti); B.push(bi);
+      }
+      if (!good) continue;
+      let acc = 0;
+      for (const bi of B) { const bx = bi % N, by = bi / N | 0; for (const [dx, dy] of DIRS) if (inb(bx + dx, by + dy) && road(idx(bx + dx, by + dy))) acc++; }
+      const toTown = (hx - x) * pp[0] + (hy - y) * pp[1];
+      cands.push({ sc: Math.abs(d - R - 7) * 2 - (toTown > 0 ? 5 : 0) - Math.min(acc, 4) * 1.5 + h0 * 1.5, T, B, a, pp });
+    }
+  }
+  cands.sort((p, q) => p.sc - q.sc);
+  for (let n = 0; n < Math.min(16, cands.length); n++) {
+    const cd = cands[n], ban = new Uint8Array(M);
+    for (const i of cd.T.concat(cd.B)) ban[i] = 1;
+    const A = railRoute(cd.T[0], dirIdx(-cd.a[0], -cd.a[1]), ban, P); if (!A) continue;
+    A.forEach((i, k) => { ban[i] = 1; if (k > 5) { const x = i % N, y = (i - x) / N; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (inb(x + dx, y + dy)) ban[idx(x + dx, y + dy)] = 1; } });
+    const B = railRoute(cd.T[3], dirIdx(cd.a[0], cd.a[1]), ban, P); if (!B) continue;
+    const path = A.slice().reverse().concat(cd.T, B);
+    for (const i of path) { const c = G[i]; if (road(i)) c.rx = 1; else Object.assign(c, { t: 'X', l: 0, v: 0, d: 0, tn: !c.w && c.h >= 5 ? 1 : 0 }); }
+    cd.T.forEach((i, k) => { G[i].v = k + 1; });
+    const td = dirIdx(-cd.pp[0], -cd.pp[1]);
+    cd.B.forEach((i, k) => Object.assign(G[i], { t: 'Z', l: k, v: td, d: 0 }));
+    S.rail = { path, st: [path.indexOf(cd.T[0]), path.indexOf(cd.T[3])], lv: 0 };
+    return;
+  }
+}
+function railRoute(src, d0, ban, P) {   // cheapest way out to the map edge: few curves, gentle grades, square level crossings
+  const { hx, hy, cx, cy, rd, tun } = P, G = S.grid, R = S.ot ? S.ot.R : 6;
+  const road = i => rd[i] >= 0 || G[i].t === 'r';
+  const dist = new Float32Array(M * 4).fill(1e9), par = new Int32Array(M * 4).fill(-1), hk = [], hs = [];
+  const push = (s, d) => { let k = hk.length; hk.push(d); hs.push(s); while (k) { const p = (k - 1) >> 1; if (hk[p] <= hk[k]) break; [hk[p], hk[k]] = [hk[k], hk[p]]; [hs[p], hs[k]] = [hs[k], hs[p]]; k = p; } };
+  const pop = () => { const d = hk[0], s = hs[0], ld = hk.pop(), ls = hs.pop(); if (hk.length) { hk[0] = ld; hs[0] = ls; let k = 0; for (;;) { const a = 2 * k + 1, b = a + 1; let m = k; if (a < hk.length && hk[a] < hk[m]) m = a; if (b < hk.length && hk[b] < hk[m]) m = b; if (m === k) break; [hk[m], hk[k]] = [hk[k], hk[m]]; [hs[m], hs[k]] = [hs[k], hs[m]]; k = m; } } return [d, s]; };
+  const s0 = src * 4 + d0; dist[s0] = 0; push(s0, 0);
+  while (hk.length) {
+    const [cd, s] = pop(); if (cd > dist[s]) continue;
+    const i = s >> 2, d = s & 3, x = i % N, y = (i - x) / N, cur = G[i], strt = i !== src && (road(i) || cur.w);
+    for (let nd = 0; nd < 4; nd++) {
+      if ((nd ^ 1) === d || (strt && nd !== d)) continue;
+      const nx = x + DIRS[nd][0], ny = y + DIRS[nd][1];
+      if (!inb(nx, ny)) {
+        if (nd !== d || i === src) continue;
+        const out = []; for (let q = s; q >= 0 && (q >> 2) !== src; q = par[q]) out.push(q >> 2);
+        return out.reverse();
+      }
+      const j = idx(nx, ny), c = G[j];
+      if (ban[j]) continue;
+      let w = 1 + (nd !== d ? 4 : 0);
+      if (c.w) { if (!c.rv || c.t !== 'w' || rd[j] >= 0) continue; w += 2; }
+      else if (road(j)) {
+        if (road(i) || cur.w || tun[j] || c.tn) continue;
+        if (inb(nx + DIRS[nd][0], ny + DIRS[nd][1]) && road(idx(nx + DIRS[nd][0], ny + DIRS[nd][1]))) continue;   // the street runs along: no crossing there
+        w += 5;
+      } else {
+        if (c.t !== 'g' && c.t !== 't') continue;
+        if (c.h >= 5) w += 0.6;
+        else if (!cur.w && cur.h < 5) { const dh = Math.abs(c.h - cur.h); if (dh > 1) continue; w += dh * 2; }
+      }
+      const dt = Math.hypot(nx - hx, (ny - hy) / 0.92); if (dt < R + 2) continue; if (dt < R + 6) w += 2;
+      if (Math.hypot(nx - cx, ny - cy) < 6) w += 3;
+      const ns = j * 4 + nd, nc = cd + w; if (nc < dist[ns]) { dist[ns] = nc; par[ns] = s; push(ns, nc); }
+    }
+  }
+  return null;
+}
+function thinLanes(r) {   // a dense old town: drop the lanes nothing needs, so the houses stand shoulder to shoulder
+  const G = S.grid, ins = [];
+  G.forEach((c, i) => { if (c.t === 'r' && !c.w && !c.gt && otIn(i % N, i / N | 0)) ins.push(i); });
+  for (let k = ins.length - 1; k > 0; k--) { const j = r() * (k + 1) | 0, t = ins[k]; ins[k] = ins[j]; ins[j] = t; }
+  const road = (x, y) => { const n = at(x, y); return !!n && n.t === 'r'; };
+  const served = (x, y) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.abs(dx) + Math.abs(dy) <= 2 && road(x + dx, y + dy)) return true; return false; };
+  const linked = () => {   // every lane inside still reaches a gate
+    const all = [], seen = new Set(), q = [];
+    G.forEach((c, i) => { if (c.t === 'r' && otIn(i % N, i / N | 0)) all.push(i); if (c.gt && c.t === 'r') { seen.add(i); q.push(i); } });
+    if (!q.length && all.length) { seen.add(all[0]); q.push(all[0]); }
+    for (let h = 0; h < q.length; h++) { const i = q[h], x = i % N, y = (i - x) / N; for (const [dx, dy] of DIRS) { if (!inb(x + dx, y + dy)) continue; const j = idx(x + dx, y + dy); if (!seen.has(j) && G[j].t === 'r' && (otIn(x + dx, y + dy) || G[j].gt)) { seen.add(j); q.push(j); } } }
+    return all.every(i => seen.has(i));
+  };
+  for (let pass = 0, gone = 1; pass < 4 && gone; pass++) {
+    gone = 0;
+    for (const i of ins) {
+      const c = G[i], x = i % N, y = (i - x) / N;
+      if (c.t !== 'r') continue;
+      c.t = 'H'; c.l = 0;
+      let ok = true;
+      for (let dy = -2; dy <= 2 && ok; dy++) for (let dx = -2; dx <= 2 && ok; dx++) { const n = at(x + dx, y + dy); if (n && Math.abs(dx) + Math.abs(dy) <= 2 && ZONE[n.t] && !served(x + dx, y + dy)) ok = false; }
+      if (!ok || !linked()) { c.t = 'r'; c.l = 3; } else gone++;
+    }
+  }
+}
+function europeZones(P) {   // called by autoPlan once the districts are zoned: the old town, its cathedral, squares
+  const { hx, hy, cx, cy, r } = P, G = S.grid;
+  const lotOk = n => n && !n.w && ((ZONE[n.t] && n.l === 0) || n.t === 'p' || n.t === 'g' || n.t === 't');
+  if (S.ot && !S.ot.done) {
+    S.ot.done = 1;
+    G.forEach((c, i) => { if (otIn(i % N, i / N | 0) && ((ZONE[c.t] && c.l === 0) || c.t === 'p')) c.t = 'H'; });
+    thinLanes(r);
+    let best = null;
+    for (let y = Math.floor(hy) - 3; y <= hy + 3; y++) for (let x = Math.floor(hx) - 3; x <= hx + 3; x++) {
+      const four = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dx, dy]) => at(x + dx, y + dy));
+      if (!four.every(n => lotOk(n) && n.h === four[0].h)) continue;
+      const d = Math.hypot(x + 0.5 - hx, y + 0.5 - hy); if (!best || d < best.d) best = { x, y, d };
+    }
+    if (best) {
+      [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([dx, dy], p) => Object.assign(at(best.x + dx, best.y + dy), { t: 'D', l: p, v: 0, d: 0 }));
+      [[2, 0], [2, 1], [0, 2], [1, 2], [2, 2]].forEach(([dx, dy], k) => { const n = at(best.x + dx, best.y + dy); if (lotOk(n)) Object.assign(n, { t: 'P', l: 0, v: k, d: 0 }); });   // the main square
+    }
+  }
+  const have = []; G.forEach((c, i) => { if (c.t === 'P') have.push(i); });
+  const js = [];
+  G.forEach((c, i) => {   // a small square wherever three or more streets meet near the centre
+    if (c.t !== 'r' || c.w || c.tn || c.l === 2) return;
+    const x = i % N, y = (i - x) / N; let n = 0;
+    for (const [dx, dy] of DIRS) if (isRoad(x + dx, y + dy)) n++;
+    const d = Math.hypot(x - cx, y - cy); if (n >= 3 && d < 22) js.push([d, i]);
+  });
+  js.sort((a, b) => a[0] - b[0]);
+  let k = 0;
+  for (const [, j] of js) {
+    if (have.length >= 13) break;
+    const x = j % N, y = (j - x) / N;
+    if (have.some(h => Math.max(Math.abs(h % N - x), Math.abs((h / N | 0) - y)) < 6)) continue;
+    const lots = DIRS.map(([dx, dy]) => [x + dx, y + dy]).filter(([a, b]) => { const n = at(a, b); return n && ZONE[n.t] && n.l === 0 && !n.w; });
+    if (!lots.length) continue;
+    const [a, b] = lots[(r() * lots.length) | 0];
+    Object.assign(at(a, b), { t: 'P', l: 0, v: 5 + (k++ % 3), d: 0 }); have.push(idx(a, b));
+  }
+}
+
+// ---- the harbour: container quays with cranes, a moored ship, ferries across the bay, a lighthouse on the point --------
+const isSea = (x, y) => { const c = at(x, y); return !!c && c.t === 'w' && !c.rv; };
+function buildHarbour() {
+  const G = S.grid, ox = S.ot ? S.ot.x : N / 2, oy = S.ot ? S.ot.y : N / 2, WD = 4, DP = 2;
+  let best = null;
+  for (let k = 0; k < 4; k++) {
+    const [dx, dy] = DIRS[k], ax = -dy, ay = dx;   // d: out to open water, a: along the coast
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      let ok = true, land = 0, acc = 0;
+      for (let j = 0; j < WD && ok; j++) {
+        for (let d = 0; d < DP + 3 && ok; d++) if (!isSea(x + ax * j + dx * d, y + ay * j + dy * d)) ok = false;
+        const bx = x + ax * j - dx, by = y + ay * j - dy, b = at(bx, by);
+        if (b && !b.w && b.h <= 1 && b.t !== 'A') { land++; for (let e = 1; e <= 3; e++) { const q = at(bx - dx * e, by - dy * e); if (q && q.t === 'r') acc++; } }
+      }
+      if (!ok || land < WD - 1) continue;
+      let mar = 0; for (let e = -3; e <= 6; e++) for (let f = -3; f <= 3; f++) { const q = at(x + ax * e + dx * f, y + ay * e + dy * f); if (q && q.t === 'M') mar++; }
+      const sc = Math.hypot(x - ox, y - oy) - Math.min(acc, 3) * 2 + mar * 6;
+      if (!best || sc < best.sc) best = { x, y, k, sc };
+    }
+  }
+  if (!best) return false;
+  const [dx, dy] = DIRS[best.k], ax = -dy, ay = dx;
+  for (let j = 0; j < WD; j++) for (let d = 0; d < DP; d++) {
+    const c = at(best.x + ax * j + dx * d, best.y + ay * j + dy * d);
+    Object.assign(c, { t: 'U', l: j === WD - 1 ? (d ? 5 : 2) : d ? 1 : 0, v: best.k + 4 * j, d: 0 });
+  }
+  const ft = idx(best.x + ax * (WD - 1) + dx * DP, best.y + ay * (WD - 1) + dy * DP);   // where the ferries tie up
+  S.port = { x: best.x, y: best.y, k: best.k, ft, route: null, lh: -1, land: -1 };
+  ferryRoute();
+  // the lighthouse: on the headland with the most sea around it
+  let lb = -1, ls = 0;
+  G.forEach((c, i) => {
+    if (c.w || c.h > 2 || quaySide[i] || !(c.t === 'g' || c.t === 't' || c.t === 'p' || (ZONE[c.t] && c.l === 0))) return;
+    const x = i % N, y = (i - x) / N; if (Math.hypot(x - best.x, y - best.y) > 32) return;
+    let n = 0; for (let e = -2; e <= 2; e++) for (let f = -2; f <= 2; f++) if (isSea(x + e, y + f)) n++;
+    if (n > ls) { ls = n; lb = i; }
+  });
+  if (lb >= 0 && ls >= 9) { Object.assign(G[lb], { t: 'U', l: 3, v: 0, d: 0 }); S.port.lh = lb; }
+  return true;
+}
+function ferryRoute() {   // across the bay to the farthest landing in reach
+  const P = S.port; if (!P) return;
+  const G = S.grid, src = P.ft, par = new Int32Array(M).fill(-2), q = [src]; par[src] = -1;
+  let best = -1, bs = 0;
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], x = i % N, y = (i - x) / N;
+    const dd = Math.hypot(x - src % N, y - (src / N | 0));
+    if (dd > 14 && dd < 40) for (const [dx, dy] of DIRS) {
+      const n = at(x + dx, y + dy);
+      if (n && !n.w && n.h <= 1 && n.t !== 'A' && (n.t === 'r' || ZONE[n.t] || n.t === 'g') && dd > bs) { bs = dd; best = i; }
+    }
+    for (const [dx, dy] of DIRS) { if (!inb(x + dx, y + dy)) continue; const j = idx(x + dx, y + dy); if (par[j] === -2 && G[j].t === 'w' && !G[j].rv) { par[j] = i; q.push(j); } }
+  }
+  if (P.land >= 0 && G[P.land].t === 'U') Object.assign(G[P.land], { t: 'w', l: 0, v: 0 });
+  P.route = null; P.land = -1;
+  if (best < 0) return;
+  const path = []; for (let i = best; i >= 0; i = par[i]) path.push(i);
+  path.reverse();
+  if (path.length < 6) return;
+  const last = path.pop(), bx = last % N, by = (last - bx) / N, e = path[path.length - 1];
+  Object.assign(G[last], { t: 'U', l: 4, v: dirIdx(e % N - bx, (e / N | 0) - by), d: 0 });   // a jetty on the far shore
+  P.land = last; P.route = path;
+}
+function setStationLv(lv) {
+  const R = S.rail; if (!R) return;
+  R.lv = lv;
+  for (let k = R.st[0]; k <= R.st[1]; k++) {
+    const i = R.path[k], c = S.grid[i]; if (c.t !== 'X') continue;
+    c.v = (c.v & 7) + 8 * lv;
+    const x = i % N, y = (i - x) / N;
+    for (const [dx, dy] of DIRS) { const n = at(x + dx, y + dy); if (n && n.t === 'Z') n.v = (n.v & 3) + 4 * lv; }
+  }
+}
+function europeTick() {
+  if (S.rail && !S.rail.lv && stats.pop >= 600) { setStationLv(1); computeMaps(); news('🚆 The central station gets its great glass hall: trains call every few minutes'); }
+  if (!S.port && !S.noPort && stats.pop >= 1800) {
+    if (buildHarbour()) { computeMaps(); news('⚓ A harbour opens: container cranes, ferries across the bay' + (S.port.lh >= 0 ? ' and a lighthouse on the point' : '')); } else S.noPort = 1;
+  }
+  if (S.port && S.port.route && S.tick % 6 === 0 && S.port.route.some(i => S.grid[i].t !== 'w')) { ferryRoute(); computeMaps(); }
+}
+function europeDemo() {   // ?demo: the grown city has its station hall and harbour, and a train is in
+  if (S.rail && !S.rail.lv) setStationLv(1);
+  if (!S.port) buildHarbour();
+  computeMaps(); computeStats(); refresh();
+  barges = []; ferries = []; trains = [];
+  for (let k = 0; k < 200; k++) updateEurope(16);
+  const R = S.rail;
+  if (R) { const sc = (R.st[0] + R.st[1]) / 2; trains = [{ dir: 1, p: sc + 1.6, v: 0, vmax: 0.0021, cars: 5, fr: false, stop: true, wait: 9000, ph: 2 }, { dir: -1, p: sc - 14, v: 0.0021, vmax: 0.0021, cars: 5, fr: false, stop: true, wait: 0, ph: 5 }]; trainT = 20000; }
+}
+
+// ---- moving things --------------------------------------------------------------------------------------------------
+function smooth(path, w) {   // a tile path as a gently curving line
+  let s = smCache.get(path); if (s) return s;
+  const n = path.length, xs = new Float32Array(n), ys = new Float32Array(n);
+  for (let k = 0; k < n; k++) { let sx = 0, sy = 0, m = 0; for (let j = Math.max(0, k - w); j <= Math.min(n - 1, k + w); j++) { sx += path[j] % N; sy += path[j] / N | 0; m++; } xs[k] = sx / m; ys[k] = sy / m; }
+  let lo = 0; while (lo < n - 2 && (xs[lo] + ys[lo]) / (2 * N - 2) < 0.33) lo++;
+  s = { xs, ys, n, lo }; smCache.set(path, s); return s;
+}
+function along(sm, p) {
+  const k = clamp(Math.floor(p), 0, sm.n - 2), f = clamp(p - k, 0, 1), dx = sm.xs[k + 1] - sm.xs[k], dy = sm.ys[k + 1] - sm.ys[k], l = Math.hypot(dx, dy) || 1;
+  return [sm.xs[k] + dx * f, sm.ys[k] + dy * f, dx / l, dy / l];
+}
+function updateBarges(dt) {   // péniches and tour boats up and down the river, a little boat on each canal
+  const paths = [];
+  if (S.river && S.river.length > 16) { const sm = smooth(S.river, 3); paths.push([S.river, sm, sm.lo, clamp(Math.round((sm.n - sm.lo) / 14), 1, 6), 0.15]); }
+  for (const c of S.canals || []) if (c.length >= 4) paths.push([c, smooth(c, 1), 0, 1, 0]);
+  let k = 0;
+  for (const [path, sm, lo, want, lat] of paths) {
+    const hi = sm.n - 1.01;
+    for (let j = 0; j < want; j++, k++) {
+      let b = barges[k];
+      if (!b || b.path !== path) b = barges[k] = { own: drawBarge, path, kind: lat ? [0, 1, 0, 2, 1, 0][j % 6] : 3, p: lo + Math.random() * (hi - lo), dir: Math.random() < 0.5 ? 1 : -1, sp: (lat ? 0.00026 : 0.00018) + Math.random() * 0.0001, wait: 0, ph: Math.random() * 6, x: 0, y: 0, hx: 1, hy: 0 };
+      if (b.wait > 0) b.wait -= dt; else b.p += b.dir * b.sp * dt;
+      if (b.p > hi) { b.p = hi; b.dir = -1; b.wait = 2500; } else if (b.p < lo) { b.p = lo; b.dir = 1; b.wait = 2500; }
+      const [x, y, hx, hy] = along(sm, b.p), l = -lat * b.dir;
+      b.x = x - hy * l; b.y = y + hx * l; b.hx = hx * b.dir; b.hy = hy * b.dir;
+    }
+  }
+  barges.length = k;
+}
+function updateFerries(dt) {
+  const P = S.port; if (!P || !P.route || P.route.length < 4) { ferries.length = 0; return; }
+  const sm = smooth(P.route, 2), hi = sm.n - 1;
+  if (ferries.length && ferries[0].route !== P.route) ferries.length = 0;
+  while (ferries.length < 2) { const k = ferries.length; ferries.push({ own: drawFerry, route: P.route, p: k ? hi : 0, dir: k ? -1 : 1, wait: 1500 + k * 5000, ph: k * 3, x: 0, y: 0, hx: 1, hy: 0 }); }
+  for (const f of ferries) {
+    if (f.wait > 0) f.wait -= dt;
+    else {
+      f.p += f.dir * 0.0006 * dt * clamp(Math.min(f.p, hi - f.p) / 2.5, 0.22, 1);
+      if (f.p >= hi) { f.p = hi; f.dir = -1; f.wait = 4500; } else if (f.p <= 0) { f.p = 0; f.dir = 1; f.wait = 4500; }
+    }
+    const [x, y, hx, hy] = along(sm, f.p), l = -0.17 * f.dir * clamp(Math.min(f.p, hi - f.p) / 2, 0, 1);
+    f.x = x - hy * l; f.y = y + hx * l; f.hx = hx * f.dir; f.hy = hy * f.dir;
+  }
+}
+function updateTrains(dt) {   // a train every so often, each way: it brakes into the station, waits, and pulls out
+  const R = S.rail; if (!R) { trains.length = 0; return; }
+  const n = R.path.length, sc = (R.st[0] + R.st[1]) / 2;
+  trainT -= dt;
+  if (trainT <= 0 && trains.length < 2) {
+    const used = trains.map(t => t.dir), dir = used.includes(1) ? -1 : used.includes(-1) ? 1 : Math.random() < 0.5 ? 1 : -1, fr = Math.random() < 0.25, vm = fr ? 0.0014 : 0.0021;
+    trains.push({ dir, p: dir > 0 ? -0.4 : n - 0.6, v: vm, vmax: vm, cars: fr ? 7 : 5, fr, stop: !fr, wait: 0, ph: Math.random() * 8 | 0 });
+    trainT = 7000 + Math.random() * 11000;
+  }
+  for (const t of trains) {
+    if (t.wait > 0) { t.wait -= dt; if (t.wait <= 0) t.stop = false; continue; }
+    const target = sc + t.dir * (t.cars - 1) * CARL / 2, rem = (target - t.p) * t.dir;
+    if (t.stop && rem > 0) {
+      t.v = Math.min(t.v + dt * 0.0000006, t.vmax, Math.max(0.00012, Math.sqrt(2 * 0.00000035 * rem)));
+      if (rem <= t.v * dt) { t.p = target; t.v = 0; t.wait = 5500; continue; }
+    } else t.v = Math.min(t.vmax, t.v + dt * 0.0000006);
+    t.p += t.dir * t.v * dt;
+  }
+  trains = trains.filter(t => t.dir > 0 ? t.p - (t.cars - 1) * CARL < n + 0.5 : t.p + (t.cars - 1) * CARL > -1.5);
+}
+function updateEurope(dt) { updateBarges(dt); updateFerries(dt); updateTrains(dt); }
+function railDirs(i) {
+  const p = S.rail.path, k = railIdx[i], n = p.length;
+  const din = k > 0 ? dirOf(p[k - 1], p[k]) : dirOf(p[0], p[1]), dout = k < n - 1 ? dirOf(p[k], p[k + 1]) : din;
+  return [din, dout];
+}
+function railPt(din, dout, u, lat) {   // a point across a track tile (u 0..1 from where it comes in), lat to the left of travel
+  let x, y, hx, hy;
+  if (din[0] === dout[0] && din[1] === dout[1]) { x = din[0] * (u - 0.5); y = din[1] * (u - 0.5); hx = din[0]; hy = din[1]; }
+  else {   // a curve: a quarter circle about the corner it turns round
+    const a = u * 1.5708, cs = Math.cos(a), sn = Math.sin(a);
+    x = (dout[0] - din[0]) * 0.5 + (-dout[0] * cs + din[0] * sn) * 0.5; y = (dout[1] - din[1]) * 0.5 + (-dout[1] * cs + din[1] * sn) * 0.5;
+    hx = dout[0] * sn + din[0] * cs; hy = dout[1] * sn + din[1] * cs;
+  }
+  return [x - hy * lat, y + hx * lat, hx, hy];
+}
+function eachCar(fn) {
+  const R = S.rail; if (!R || !trains.length) return;
+  const p = R.path, n = p.length;
+  for (const t of trains) for (let c = 0; c < t.cars; c++) {
+    const q = t.p - t.dir * c * CARL; if (q < -0.45 || q > n - 0.55) continue;
+    const k = clamp(Math.round(q), 0, n - 1), i = p[k], [din, dout] = railDirs(i), pt = railPt(din, dout, q - k + 0.5, -0.17 * t.dir);
+    fn(i, { t, c, x: pt[0], y: pt[1], hx: pt[2] * t.dir, hy: pt[3] * t.dir });
+  }
+}
+function railZ(c) { return c.w ? 0.4 : gz(c) + (c.t === 'r' && c.l === 2 ? 14 : 0); }
+const bktBoat = b => { const x = Math.round(b.x), y = Math.round(b.y); if (inb(x, y)) bucket(boatB, idx(x, y), b); };
+function bucketEurope() { for (const b of barges) bktBoat(b); for (const f of ferries) bktBoat(f); eachCar((i, e) => bucket(railB, i, e)); }
+function drawEuropeFlat() {   // far away the city comes from the cache: draw the boats and trains over it
+  for (const list of [barges, ferries]) for (const b of list) {
+    const x = Math.round(b.x), y = Math.round(b.y); if (!inb(x, y) || boatHidden(x, y)) continue;
+    OX = (x - y) * HW; OY = (x + y) * HH; b.own(b, x, y);
+  }
+  eachCar((i, e) => {
+    const c = S.grid[i], x = i % N, y = (i - x) / N;
+    if (c.tn || (c.t === 'X' && (c.v & 7) && c.v >> 3) || boatHidden(x, y)) return;
+    OX = (x - y) * HW; OY = (x + y) * HH; SLP = sloped(c) ? slopeArr[i] : null; drawTrainCar(e, railZ(c)); SLP = null;
+  });
+}
+function drawEuropeSky(dt) {   // the lighthouse sweeping the bay at night, and jets crossing high over the city
+  const P = S.port;
+  if (P && P.lh >= 0 && nightLive > 0.15 && S.grid[P.lh].t === 'U') {
+    const i = P.lh, x = i % N, y = (i - x) / N, ox = (x - y) * HW + 0.6, oy = (x + y) * HH - gz(S.grid[i]) - 64, a = now / 1500;
+    ctx.globalCompositeOperation = 'lighter';
+    for (const s of [0, Math.PI]) {
+      const th = a + s, L = 190, w = 0.06, ex = ox + Math.cos(th) * L, ey = oy + Math.sin(th) * L * 0.5;
+      const g = ctx.createLinearGradient(ox, oy, ex, ey); g.addColorStop(0, `rgba(255,244,190,${(0.42 * nightLive).toFixed(3)})`); g.addColorStop(1, 'rgba(255,244,190,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + Math.cos(th - w) * L, oy + Math.sin(th - w) * L * 0.5); ctx.lineTo(ox + Math.cos(th + w) * L, oy + Math.sin(th + w) * L * 0.5); ctx.closePath(); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    drawGlow(ox, oy, 12, 12, 'rgba(255,244,190,.95)', nightLive);
+  }
+  jetT -= dt;
+  if (!jet && jetT <= 0) { jet = { u: 0, d: Math.random() < 0.5 ? 1 : -1, y0: 0.05 + Math.random() * 0.3, sl: (Math.random() - 0.5) * 0.2, dur: 32000 + Math.random() * 16000 }; jetT = 28000 + Math.random() * 45000; }
+  if (!jet) return;
+  jet.u += dt / jet.dur; if (jet.u > 1.4) { jet = null; return; }
+  const tf = ctx.getTransform(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sp = W + 80, x = jet.d > 0 ? -40 + sp * jet.u : W + 40 - sp * jet.u, Y = u => H * (jet.y0 + jet.sl * u), y = Y(jet.u);
+  const tl = Math.min(jet.u, 0.5), tx = x - jet.d * sp * tl, ty = Y(jet.u - tl), nl = nightLive;
+  const g = ctx.createLinearGradient(x, y, tx, ty); g.addColorStop(0, `rgba(255,255,255,${(0.75 - 0.55 * nl).toFixed(3)})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = g; ctx.lineWidth = 1.4; ctx.beginPath();
+  for (const o of [-1.1, 1.1]) { ctx.moveTo(x - jet.d * 6, y + o); ctx.lineTo(tx, ty + o * 2.5); }
+  ctx.stroke();
+  const fx = jet.d, body = nl > 0.5 ? '#3a4152' : '#f4f6f8';
+  ctx.strokeStyle = body; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x - fx * 6, y); ctx.lineTo(x + fx * 5, y); ctx.stroke();
+  ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(x + fx * 1, y); ctx.lineTo(x - fx * 2.5, y - 4.5); ctx.moveTo(x + fx * 1, y); ctx.lineTo(x - fx * 2.5, y + 4.5); ctx.moveTo(x - fx * 5, y); ctx.lineTo(x - fx * 6.5, y - 2.5); ctx.stroke();
+  if (nl > 0.3) { if (Math.floor(now / 600) % 2) circle('#ffffff', x, y, 1); circle('#ff3b30', x - fx * 2.5, y - 4.5, 0.7); circle('#3bff7a', x - fx * 2.5, y + 4.5, 0.7); }
+  ctx.setTransform(tf);
+}
+
+// ---- what the hover box says, and what the player may not touch -------------------------------------------------------
+function describeX(x, y, c, i) {
+  const P = S.port;
+  switch (c.t) {
+    case 'W': return c.v ? '<b>Watchtower</b> · on the medieval city wall' : '<b>City wall</b> · medieval ramparts around the old town';
+    case 'D': return '<b>Cathedral</b> · gothic landmark on the main square, lit up at night; lifts the old town and draws tourists';
+    case 'P': return '<b>Square</b> · a fountain, benches and café terraces where streets meet; raises land value around it';
+    case 'X': return (c.v & 7) ? '<b>Central station</b> · platforms ' + (c.v >> 3 ? 'under the great glass hall' : 'and canopies') + '; trains call here' : c.tn ? '<b>Railway tunnel</b>' : c.w ? '<b>Railway bridge</b> · over the river' : '<b>Railway</b> · double track out of the city';
+    case 'Z': return '<b>Central station</b> · ' + (c.v >> 2 ? 'the grand hall, its clock tower over the square' : 'a small station: it grows into a grand hall at 600 people') + '; lifts transit around it';
+    case 'U': return ['<b>Container terminal</b> · boxes stacked high, waiting for the next ship', '<b>Container quay</b> · cranes load the ship alongside', '<b>Ferry terminal</b> · boats leave across the bay every few minutes', '<b>Lighthouse</b> · automatic, it sweeps the bay all night', '<b>Ferry landing</b> · across the bay from the harbour', '<b>Ferry berth</b>'][c.l] || '<b>Harbour</b>';
+    case 'w': if (c.rv) return c.rv === 2 ? '<b>Canal</b> · lined with stone quays, a tour boat potters up and down' : '<b>River</b> · barges and tour boats; bridges carry the streets across'; break;
+    case 'r':
+      if (c.gt) return '<b>City gate</b> · the way through the medieval walls; inside, the lanes are for walking';
+      if (c.rx && railIdx[i] >= 0) return c.l === 2 ? '<b>Freeway</b> · the railway passes over it' : `<b>Level crossing</b> · ${ROADNAME[c.l || 0].toLowerCase()} over the railway; the barriers come down for every train`;
+      if (xsig[i] & 4) return '<b>Avenue with bike paths</b> · bike-share dock: hire a bike, leave it at any other dock';
+      break;
+  }
+  if (c.t === 'H' && otMap[i] && !c.l) return '<b>Old town lot</b> · inside the walls only old-town houses are built';
+  return null;
+}
+function lockX(id, c, x, y) {   // true if the tool may not be used on this tile
+  if (XLOCK[c.t]) return true;
+  if (c.t === 'r' && (c.gt || c.rx)) return true;
+  return otMap[idx(x, y)] && ZONE[id] && id !== 'H' ? true : false;
+}
+
+// ---- drawing -----------------------------------------------------------------------------------------------------
+const cpick = n => CONT[((n % 6) + 6) % 6];
+const WSTONE = '#c4b293', WTOP = '#d6c7a8', WROOF = '#a8483a', QUAY = '#b9ae96';
+function rbox(cx, cy, hx, hy, a0, a1, b0, b1, z0, z1, hex, top) {   // a box turned to any heading (hx, hy): a along it, b across
+  const P = (a, b, z) => pj(cx + hx * a - hy * b, cy + hy * a + hx * b, z);
+  const F = (nx, ny, p0, p1, q0, q1) => {
+    if (nx + ny <= 0.001) return;
+    const f = Math.round((0.66 + 0.2 * clamp(ny / (Math.abs(nx) + Math.abs(ny)), 0, 1)) * 25) / 25;
+    quad(K(hex, f), P(p0, p1, z0), P(q0, q1, z0), P(q0, q1, z1), P(p0, p1, z1));
+  };
+  F(-hx, -hy, a0, b0, a0, b1); F(hx, hy, a1, b0, a1, b1); F(hy, -hx, a0, b0, a1, b0); F(-hy, hx, a0, b1, a1, b1);
+  quad(K(top || hex), P(a0, b0, z1), P(a1, b0, z1), P(a1, b1, z1), P(a0, b1, z1));
+}
+function paving(z, a, b) { gtop(K(a), z); if (LOD) return; const p2 = K(b); for (let u = -2; u < 2; u++) for (let v = -2; v < 2; v++) if ((u + v) & 1) tq(p2, u * 0.25, v * 0.25, u * 0.25 + 0.25, v * 0.25 + 0.25, z); }
+function trackBed(i, z, bed) {   // ballast, sleepers and the two pairs of rails, curving round corners
+  const [din, dout] = railDirs(i), n = din[0] === dout[0] && din[1] === dout[1] ? 1 : 6, P = (u, l) => { const p = railPt(din, dout, u, l); return pj(p[0], p[1], z); };
+  if (bed) {
+    ctx.fillStyle = K('#978d7d'); ctx.beginPath();
+    for (let k = 0; k <= n; k++) { const p = P(k / n, 0.36); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+    for (let k = n; k >= 0; k--) { const p = P(k / n, -0.36); ctx.lineTo(p[0], p[1]); }
+    ctx.closePath(); ctx.fill();
+  }
+  if (LOD) { for (const l of [-0.17, 0.17]) ln(K('#59606b'), 1, P(0, l), P(1, l)); return; }
+  const ns = n === 1 ? 4 : 6, sl = K('#6b5a45'), st = K('#c9ced6');
+  if (bed) for (const l of [-0.17, 0.17]) for (let s = 0; s < ns; s++) { const u = (s + 0.5) / ns; ln(sl, 1.3, P(u, l - 0.075), P(u, l + 0.075)); }
+  ctx.strokeStyle = st; ctx.lineWidth = 0.6; ctx.beginPath();
+  for (const l of [-0.205, -0.135, 0.135, 0.205]) for (let k = 0; k <= n; k++) { const p = P(k / n, l); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+  ctx.stroke();
+}
+// ground of the new tiles (cached with the rest of the ground); SLP already follows the slope
+const XG = {
+  W(x, y, c, i, z, sf) { gtop(K('#9db47f', sf), z); },
+  D(x, y, c, i, z) { paving(z, '#d6ccb6', '#cbc0a8'); },
+  P(x, y, c, i, z) {
+    paving(z, '#ddd3bd', '#d0c5ab');
+    if (!LOD) { ctx.strokeStyle = K('#bfb397'); ctx.lineWidth = 0.7; const p = pj(0, 0, z); ctx.beginPath(); ctx.ellipse(p[0], p[1], 19, 9.5, 0, 0, 6.3); ctx.stroke(); }
+  },
+  X(x, y, c, i, z, sf) {
+    if (c.w) {   // a steel bridge over the river
+      gtop(K(SEA, 0.93), -3);
+      prism(-0.5, -0.5, 0.5, 0.5, -1.4, 0.4, '#7d838c', '#8a8173');
+      ln(K('#6b7079'), 1.6, pj(-0.3, 0.5, -3), pj(-0.3, 0.5, -1.4)); ln(K('#6b7079'), 1.6, pj(0.5, -0.3, -3), pj(0.5, -0.3, -1.4));
+      trackBed(i, 0.4, false); return;
+    }
+    gtop(K(c.tn ? GRASS[Math.min(7, c.h)] : '#a7b98f', sf), z);
+    if (!c.tn) trackBed(i, z, true);
+  },
+  Z(x, y, c, i, z) { paving(z, '#d3ccbc', '#c8c0ae'); },
+  U(x, y, c, i, z, sf) {
+    if (c.l === 3) { gtop(K('#b4ab98', sf), z); if (!LOD) for (let k = 0; k < 6; k++) { const p = pj(((i * 7 + k * 37) % 80) / 100 - 0.4, ((i * 13 + k * 53) % 80) / 100 - 0.4, z); circle(K(k % 2 ? '#8d857a' : '#a39b8c'), p[0], p[1], 2 + k % 3); } return; }
+    gtop(K(SEA, 0.93), -3);
+    if (c.l === 4) { const d = DIRS[c.v & 3]; obox(0, 0, d, -0.5, 0.2, -0.1, 0.1, -3, 1, '#8a6a45', '#b08d5e'); return; }
+    prism(-0.5, -0.5, 0.5, 0.5, -3, 1, '#9a958b', '#c2bdb0');
+    if (LOD) return;
+    const d = DIRS[c.v & 3];
+    if (c.l === 1 || c.l === 5) {   // the quay edge: a yellow line, bollards, crane rails
+      for (const l of [0.36, -0.12]) { const a = opt(0, 0, d, l, 1); ln(K('#7d838c'), 0.7, [a[0] - (d[1] ? 0 : 0), a[1]], a); }
+      const e0 = pj(d[0] * 0.44 - d[1] * 0.5, d[1] * 0.44 - d[0] * 0.5, 1), e1 = pj(d[0] * 0.44 + d[1] * 0.5, d[1] * 0.44 + d[0] * 0.5, 1);
+      ln(K('#e0b030'), 0.8, e0, e1);
+      for (const l of [0.32, -0.2]) ln(K('#6b7079'), 0.6, pj(d[0] * l - d[1] * 0.5, d[1] * l - d[0] * 0.5, 1), pj(d[0] * l + d[1] * 0.5, d[1] * l + d[0] * 0.5, 1));
+    } else for (let k = 0; k < 3; k++) { const o = -0.3 + k * 0.3; ln(K('#e0b030'), 0.5, pj(-d[1] * 0.45 + d[0] * o, -d[0] * 0.45 + d[1] * o, 1), pj(d[1] * 0.45 + d[0] * o, d[0] * 0.45 + d[1] * o, 1)); }
+  },
+};
+function drawXGround(x, y, c, i, z, sl) {   // over other tiles' ground: river ripples, rails across a street, stone quays
+  const g = xgr[i];
+  if (g & 4 && !LOD) { const k = (x * 7 + y * 3) % 5; ctx.strokeStyle = K('#7cc2ea'); ctx.lineWidth = 0.7; ctx.beginPath(); for (const [a, b] of [[-0.25 + k * 0.06, -0.15], [0.1, 0.2 - k * 0.05]]) { const p = pj(a, b, -3); ctx.moveTo(p[0] - 4, p[1]); ctx.lineTo(p[0] + 4, p[1]); } ctx.stroke(); }
+  if (g & 8) trackBed(i, z, false);
+  if (g & 2) {
+    const q = quaySide[i], s = sl || [0, 0, 0, 0], h = k => z + s[k];
+    SLP = null;
+    if (q & 4) { quad(K(QUAY, 0.86), pj(-0.5, 0.5, h(3)), pj(0.5, 0.5, h(2)), pj(0.5, 0.5, -3), pj(-0.5, 0.5, -3)); if (!LOD) ln(K(QUAY, 0.7), 0.5, pj(-0.5, 0.5, (h(3) - 3) / 2), pj(0.5, 0.5, (h(2) - 3) / 2)); }
+    if (q & 1) { quad(K(QUAY, 0.66), pj(0.5, -0.5, h(1)), pj(0.5, 0.5, h(2)), pj(0.5, 0.5, -3), pj(0.5, -0.5, -3)); if (!LOD) ln(K(QUAY, 0.54), 0.5, pj(0.5, -0.5, (h(1) - 3) / 2), pj(0.5, 0.5, (h(2) - 3) / 2)); }
+    SLP = sl;
+    const cp = K('#e6dfcd'), post = K('#4a505c');
+    DIRS.forEach(([dx, dy], k) => {
+      if (!(q & 1 << k)) return;
+      if (dx) tq(cp, dx > 0 ? 0.42 : -0.5, -0.5, dx > 0 ? 0.5 : -0.42, 0.5, z + 0.3); else tq(cp, -0.5, dy > 0 ? 0.42 : -0.5, 0.5, dy > 0 ? 0.5 : -0.42, z + 0.3);
+      if (!LOD) for (let a = -0.375; a < 0.5; a += 0.25) { const p = dx ? pj(dx * 0.46, a, z) : pj(a, dy * 0.46, z); ctx.fillStyle = post; ctx.fillRect(p[0] - 0.5, p[1] - 2.4, 1, 2.4); }
+    });
+  }
+}
+// objects of the new tiles, gates, level crossings and bike docks; trains on the track are drawn here too
+function drawXObj(x, y, c, i, z, sl) {
+  const t = c.t, a = xray ? 0.22 : 1;
+  if (t === 'W') { const o = S.ot ? (x > S.ot.x ? 1 : 0) | (y > S.ot.y ? 2 : 0) : 0, tw = c.v || ![3, 5, 6, 9, 10, 12].includes(c.l) ? 1 : 0; blit(getSprite('xW' + c.l + '_' + tw + o, 46, 7100 + c.l, () => wallSprite(c.l, tw, o)), OX, OY - z); }
+  else if (t === 'D') {
+    const p = c.l, ax = x - (p & 1), ay = y - (p >> 1), b = at(ax, ay); if (p === 0 || !b) return;
+    const s = getSprite('xD', 175, 7300, cathedralSprite), px = (ax - ay) * HW, py = (ax + ay + 1) * HH - ztop(b);
+    if (p === 2) blitClip(s, px, py, -90, -16); else if (p === 3) blitClip(s, px, py, -16, 16); else blitClip(s, px, py, 16, 90);
+    if (p === 3 && nightLive > 0.05) drawGlow(px + 12, py - 30, 60, 50, 'rgba(255,214,150,.9)', 0.35 * nightLive);
+  }
+  else if (t === 'P') {
+    blit(getSprite('xP' + c.v, 34, 7400 + c.v, () => plazaSprite(c.v)), OX, OY - z);
+    if (!STATIC && !LOD && c.v !== 1) for (let k = 0; k < 6; k++) { const u = (now / 900 + k / 6) % 1, p = pj(0, 0, z + 9 + 5 * u - 9 * u * u); circle(nightLive > 0.4 ? 'rgba(160,235,255,.9)' : 'rgba(255,255,255,.85)', p[0] + Math.cos(k * 1.05) * u * 8, p[1] + Math.sin(k * 1.05) * u * 3, 0.6); }
+  }
+  else if (t === 'Z') blit(getSprite('xZ' + c.l + '_' + c.v, 64, 7500 + c.l * 16 + c.v, () => stationSprite(c.l, c.v)), OX, OY - z, a);
+  else if (t === 'U') {
+    if (c.l === 3) { blit(getSprite('xL', 90, 7600, () => { NF = NIGHT ? 0.45 : 0; MONU.find(m => m.name === 'Lighthouse').fn(0); }), OX, OY - z); return; }
+    if (c.l === 4) { SLP = null; const d = DIRS[c.v & 3]; obox(0, 0, d, -0.42, -0.24, -0.06, 0.06, 1, 6, '#e8e4da', '#3b8fd9'); lamp(-0.15 * d[0], -0.15 * d[1], 1); return; }
+    blit(getSprite('xU' + c.l + '_' + c.v, 120, 7700 + c.l * 64 + c.v, () => harbourSprite(c.l, c.v)), OX, OY);
+    if (!STATIC && !LOD && c.l === 1 && !((c.v >> 2) & 1)) {   // the crane's trolley runs out over the ship and back
+      const d = DIRS[c.v & 3], u = 0.5 - 0.5 * Math.cos(now / 4200 + (c.v >> 2)), aa = -0.45 + u * 1.5, lift = 30 - 22 * Math.abs(Math.sin(now / 4200 + (c.v >> 2)));
+      SLP = null; obox(0, 0, d, aa - 0.05, aa + 0.05, -0.05, 0.05, 54, 57, '#39424e');
+      ln(K('#2b3038'), 0.5, opt(0, 0, d, aa, 54), opt(0, 0, d, aa, 54 - lift)); obox(0, 0, d, aa - 0.1, aa + 0.1, -0.04, 0.04, 54 - lift - 2.6, 54 - lift, CONT[(c.v + (now / 8400 | 0)) % 6]);
+    }
+  }
+  else if (t === 'X') drawRailObj(x, y, c, i, z, sl);
+  else if (t === 'r') {
+    if (c.gt) { const ax = isRoad(x + 1, y) && isRoad(x - 1, y), ay = isRoad(x, y + 1) && isRoad(x, y - 1); if (ax !== ay) blit(getSprite('xG' + (ax ? 1 : 0), 46, 7200 + (ax ? 1 : 0), () => gateSprite(ax)), OX, OY - z); }
+    if (c.rx && railIdx[i] >= 0) drawCrossing(x, y, c, i, z, sl);
+    if (xsig[i] & 4 && !LOD) { SLP = sl; bikeDock(x, y, z); SLP = null; }
+  }
+}
+function wallSprite(m, tower, o) {
+  const seg = k => {
+    const [dx, dy] = DIRS[k], out = dx ? (o & 2 ? 1 : -1) : (o & 1 ? 1 : -1);
+    if (dx) { prism(dx > 0 ? 0 : -0.5, -0.12, dx > 0 ? 0.5 : 0, 0.12, 0, 14, WSTONE, WTOP); for (let a = 0.06; a < 0.5; a += 0.14) { const x0 = dx > 0 ? a : -a - 0.07; prism(x0, out > 0 ? 0.06 : -0.12, x0 + 0.07, out > 0 ? 0.12 : -0.06, 14, 17.5, WSTONE, WTOP); } }
+    else { prism(-0.12, dy > 0 ? 0 : -0.5, 0.12, dy > 0 ? 0.5 : 0, 0, 14, WSTONE, WTOP); for (let a = 0.06; a < 0.5; a += 0.14) { const y0 = dy > 0 ? a : -a - 0.07; prism(out > 0 ? 0.06 : -0.12, y0, out > 0 ? 0.12 : -0.06, y0 + 0.07, 14, 17.5, WSTONE, WTOP); } }
+  };
+  if (m & 2) seg(1); if (m & 8) seg(3);
+  prism(-0.12, -0.12, 0.12, 0.12, 0, 14, WSTONE, WTOP);
+  if (m & 1) seg(0); if (m & 4) seg(2);
+  if (tower) {
+    cyl(0, 0, 0, 26, 9, '#bba887', '#cdbd9c');
+    for (const [a, b] of [[0.06, 0.14], [0.14, 0.04]]) lf(K('#3a3226'), a - 0.02, a + 0.02, b + 0.02, 12, 17);
+    cyl(0, 0, 26, 28, 10, '#c9b896');
+    cone(0, 0, 28, 10.5, 15, WROOF);
+    if (NIGHT) { const p = pj(0.1, 0.1, 15); circle('#ffd98a', p[0], p[1], 1); }
+  }
+}
+function gateSprite(alongX) {   // two towers either side of the street and a gatehouse over it
+  const T = (x0, y0, x1, y1) => { prism(x0, y0, x1, y1, 0, 26, WSTONE, WTOP); hip(x0 - 0.02, y0 - 0.02, x1 + 0.02, y1 + 0.02, 26, 11, WROOF); };
+  if (alongX) {
+    T(-0.22, -0.52, 0.22, -0.24);
+    prism(-0.2, -0.24, 0.2, 0.24, 12, 22, WSTONE, WTOP); rf(K('#4a4034'), 0.2, -0.2, 0.2, 12, 13.4);
+    for (let b = -0.2; b < 0.2; b += 0.1) prism(0.12, b, 0.2, b + 0.05, 22, 25, WSTONE, WTOP);
+    const p = pj(0.2, 0, 17); circle(K('#e0b030'), p[0], p[1], 1.6);
+    T(-0.22, 0.24, 0.22, 0.52);
+  } else {
+    T(-0.52, -0.22, -0.24, 0.22);
+    prism(-0.24, -0.2, 0.24, 0.2, 12, 22, WSTONE, WTOP); lf(K('#4a4034'), -0.2, 0.2, 0.2, 12, 13.4);
+    for (let a = -0.2; a < 0.2; a += 0.1) prism(a, 0.12, a + 0.05, 0.2, 22, 25, WSTONE, WTOP);
+    const p = pj(0, 0.2, 17); circle(K('#e0b030'), p[0], p[1], 1.6);
+    T(0.24, -0.22, 0.52, 0.22);
+  }
+}
+function cathedralSprite() {   // nave, transept, flying buttresses, a spire over the crossing, twin towers and a rose window
+  if (NIGHT) NF = 0.42;   // floodlit
+  const s = '#dccfb2', s2 = '#cfc09f', rf_ = '#5f817b', dk = '#3b342b';
+  const glass = k => NIGHT ? ['#ffd98a', '#ffb36b', '#a8d4ff', '#ff9f7a'][k % 4] : K('#4d4a48');
+  const lancet = (face, a, b, z0, z1, w, k) => { if (face) rf(glass(k), a, b - w, b + w, z0, z1); else lf(glass(k), a - w, a + w, b, z0, z1); };
+  tq(K('#d3cab6'), -0.98, -0.98, 0.98, 0.98, 0);
+  // far side: aisle, transept arm, apse
+  prism(-0.56, -0.42, 0.56, -0.24, 0, 24, s); tq(K(rf_, 0.9), -0.56, -0.42, 0.56, -0.24, 24.2);
+  prism(-0.3, -0.84, 0.02, -0.24, 0, 44, s); gable(-0.31, -0.86, 0.03, -0.24, 44, 15, rf_, s, true);
+  cyl(-0.6, 0, 0, 40, 13, s, s2); cone(-0.6, 0, 40, 14, 17, rf_);
+  // the nave
+  prism(-0.58, -0.24, 0.58, 0.24, 0, 46, s);
+  for (let x = -0.5; x < 0.55; x += 0.12) if (x < -0.33 || x > 0.06) lancet(0, x, 0.24, 30, 42, 0.022, Math.round(x * 10));
+  gable(-0.58, -0.26, 0.6, 0.26, 46, 19, rf_, s, false);
+  // crossing tower and its spire
+  prism(-0.24, -0.1, -0.04, 0.1, 50, 74, s2); lancet(1, -0.04, 0, 60, 70, 0.03, 1); lancet(0, -0.14, 0.1, 60, 70, 0.03, 2);
+  cone(-0.14, 0, 74, 6.5, 74, rf_); ln(K(GOLD), 1, pj(-0.14, 0, 148), pj(-0.14, 0, 156));
+  // near arm of the transept with its own rose
+  prism(-0.3, 0.24, 0.02, 0.84, 0, 44, s); gable(-0.31, 0.24, 0.03, 0.86, 44, 15, rf_, s, true);
+  rose(-0.14, 0.84, 30, 0.085, false);
+  lancet(1, 0.02, 0.55, 8, 24, 0.03, 3); lancet(1, 0.02, 0.38, 8, 24, 0.03, 0);
+  // near aisles and the flying buttresses
+  for (const [x0, x1] of [[-0.58, -0.3], [0.02, 0.58]]) {
+    prism(x0, 0.24, x1, 0.42, 0, 24, s); quad(K(rf_), pj(x0, 0.24, 30), pj(x1, 0.24, 30), pj(x1, 0.44, 24), pj(x0, 0.44, 24));
+    for (let x = x0 + 0.07; x < x1 - 0.04; x += 0.13) lancet(0, x, 0.42, 6, 18, 0.025, Math.round(x * 13));
+  }
+  for (const x of [-0.52, -0.38, 0.1, 0.24, 0.38, 0.52]) {
+    prism(x - 0.025, 0.42, x + 0.025, 0.52, 0, 30, s2); cone(x, 0.47, 30, 2, 7, s2);
+    ctx.strokeStyle = K(s2, 0.8); ctx.lineWidth = 1.3; const a = pj(x, 0.5, 29), b = pj(x, 0.26, 42), m = pj(x, 0.34, 40); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.quadraticCurveTo(m[0], m[1], b[0], b[1]); ctx.stroke();
+  }
+  // the west front: far tower, the gable with its portals and rose window, near tower
+  const tower = (y0, y1) => {
+    prism(0.56, y0, 0.94, y1, 0, 88, s);
+    for (const z of [22, 46]) { prism(0.55, y0 - 0.01, 0.95, y1 + 0.01, z, z + 2, s2); }
+    for (const z of [62]) { rf(K(dk), 0.94, y0 + 0.08, y0 + 0.15, z, z + 18); rf(K(dk), 0.94, y1 - 0.15, y1 - 0.08, z, z + 18); lf(K(dk), 0.64, 0.71, y1, z, z + 18); lf(K(dk), 0.79, 0.86, y1, z, z + 18); }
+    lancet(1, 0.94, (y0 + y1) / 2, 28, 42, 0.04, 2);
+    rf(K(dk), 0.94, (y0 + y1) / 2 - 0.06, (y0 + y1) / 2 + 0.06, 0, 12);
+    prism(0.55, y0 - 0.01, 0.95, y1 + 0.01, 86, 89, s2);
+    hip(0.57, y0 + 0.01, 0.93, y1 - 0.01, 89, 44, rf_);
+    for (const [x, y] of [[0.58, y1 - 0.02], [0.92, y1 - 0.02], [0.92, y0 + 0.02]]) cone(x, y, 89, 2.2, 9, s2);
+    const tp = (y0 + y1) / 2; ln(K(GOLD), 1, pj(0.75, tp, 133), pj(0.75, tp, 140));
+  };
+  tower(-0.52, -0.2);
+  prism(0.56, -0.2, 0.92, 0.2, 0, 60, s);
+  tri(K(s, 0.66), pj(0.92, -0.2, 60), pj(0.92, 0.2, 60), pj(0.92, 0, 74));
+  for (const [y, h] of [[-0.12, 14], [0, 18], [0.12, 14]]) { rf(K(dk), 0.92, y - 0.04, y + 0.04, 0, h); tri(K(dk), pj(0.92, y - 0.04, h), pj(0.92, y + 0.04, h), pj(0.92, y, h + 5)); }
+  prism(0.91, -0.2, 0.93, 0.2, 22, 24, s2);
+  rose(0.92, 0, 40, 0.13, true);
+  tower(0.2, 0.52);
+}
+function rose(x, y, z, r, onX) {   // a round stained-glass window on a wall facing x (onX) or y
+  const P = (a, b) => onX ? pj(x, y + a, z + b) : pj(x + a, y, z + b), R = r * 46, n = 20;
+  if (NIGHT) glow('#ffb36b', 10);
+  ctx.fillStyle = NIGHT ? '#ffcf7a' : K('#3f4a66'); ctx.beginPath();
+  for (let k = 0; k <= n; k++) { const t = k / n * 6.2832, p = P(Math.cos(t) * r, Math.sin(t) * R); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+  ctx.fill(); unglow();
+  ctx.strokeStyle = NIGHT ? 'rgba(160,60,40,.9)' : K('#cfc09f'); ctx.lineWidth = 0.6; ctx.beginPath();
+  for (let k = 0; k < 8; k++) { const t = k / 8 * 6.2832, p = P(Math.cos(t) * r, Math.sin(t) * R), c = P(0, 0); ctx.moveTo(c[0], c[1]); ctx.lineTo(p[0], p[1]); }
+  ctx.stroke();
+  if (NIGHT) { const c = P(0, 0); circle('#9fd0ff', c[0], c[1], R * 0.3); }
+}
+function plazaSprite(v) {   // fountain, benches, trees and café tables (v 1: a market)
+  const water = NIGHT ? '#3fd6ff' : '#58c4ee', k = v % 8;
+  treeAt(-0.38, -0.36, 0, 0.72); if (k !== 2) treeAt(0.36, -0.4, 0, 0.66); if (k >= 4) treeAt(-0.4, 0.3, 0, 0.6);
+  for (const [x0, y0, x1, y1] of [[-0.2, -0.42, 0.02, -0.37], [-0.44, -0.12, -0.39, 0.1]]) prism(x0, y0, x1, y1, 0, 1.6, '#8a6a45', '#a8825a');
+  if (k === 1) { stall(-0.36, -0.12, ACC[2]); stall(-0.1, -0.38, ACC[0]); stall(0.12, -0.08, ACC[3]); stall(-0.12, 0.16, ACC[5]); }
+  else {
+    const big = k === 0;
+    cyl(0, 0, 0, 2.4, big ? 14 : 10, '#d9d4c8', water); cyl(0, 0, 2.4, 7.5, 1.6, STONE); cyl(0, 0, 7.5, 8.6, big ? 5.5 : 4.2, '#d9d4c8', water);
+    if (big) { cyl(0, 0, 8.6, 12, 1.1, STONE); statue(0, 0, 12, 5, GOLD); }
+    const p = pj(0, 0, 9); ctx.strokeStyle = NIGHT ? 'rgba(160,235,255,.9)' : 'rgba(255,255,255,.85)'; ctx.lineWidth = 0.7; if (NIGHT) glow('#35d0ff', 5);
+    for (const d of [-7, -4, 4, 7]) { ctx.beginPath(); ctx.moveTo(p[0], p[1] - 3); ctx.quadraticCurveTo(p[0] + d * 0.6, p[1] - 8, p[0] + d, p[1] + 7 - Math.abs(d) * 0.2); ctx.stroke(); } unglow();
+  }
+  if (k !== 1) for (let j = 0; j < 3; j++) {   // café terrace
+    const x = 0.36 - (j % 2) * 0.14, y = -0.06 + j * 0.16;
+    const t = pj(x, y, 0); ctx.fillStyle = K('#59606b'); ctx.fillRect(t[0] - 0.4, t[1] - 3, 0.8, 3); ctx.fillStyle = K('#f4f1ea'); ctx.beginPath(); ctx.ellipse(t[0], t[1] - 3, 2.2, 1.1, 0, 0, 6.3); ctx.fill();
+    umbrella(x, y, 0.5, ACC[(v + j * 3) % 8]);
+  }
+  if (k !== 1) stringLights(0.22, 0.48, 0.42, 9);
+  lamp(-0.44, 0.44, 0, '#ffd98a'); lamp(0.44, 0.44, 0, '#ffd98a');
+}
+function stationSprite(l, v) {   // the station building beside the tracks: a little halt, then a grand hall with a clock tower
+  const td = DIRS[v & 3], lv = v >> 2, alongX = td[0] === 0, bs = td[0] + td[1];
+  const B = (a0, a1, b0, b1) => alongX ? [a0, b0, a1, b1] : [b0, a0, b1, a1];
+  if (NIGHT) NF = 0.5;
+  if (!lv) {
+    if (l === 1 || l === 2) {
+      const [x0, y0, x1, y1] = B(l === 1 ? -0.4 : -0.5, l === 1 ? 0.5 : 0.36, bs > 0 ? -0.2 : -0.3, bs > 0 ? 0.3 : 0.2);
+      block(x0, y0, x1, y1, 0, 13, '#e9d7b0', ST.old, 6.5, 0.12); hip(x0 - 0.03, y0 - 0.03, x1 + 0.03, y1 + 0.03, 13, 7, WROOF);
+      if (l === 1) clockFace(alongX ? 0 : x1, alongX ? y1 : 0, 10, 2);
+    } else { treeAt(-0.25, -0.25, 0, 0.7); treeAt(0.25, 0.25, 0, 0.6); prism(-0.1, -0.05, 0.1, 0.05, 0, 1.5, '#8a6a45'); }
+    lamp(-0.4, 0.4, 0, '#ffd98a');
+    return;
+  }
+  const [x0, y0, x1, y1] = B(-0.5, 0.5, bs > 0 ? -0.38 : -0.5, bs > 0 ? 0.5 : 0.38), mid = l === 1 || l === 2, H = mid ? 32 : 24;
+  block(x0, y0, x1, y1, 0, H, '#e8dcc0', ST.old, 8, 0.12);
+  prism(x0 - 0.01, y0 - 0.01, x1 + 0.01, y1 + 0.01, H, H + 2, '#f4ecd8');
+  hip(x0 + 0.02, y0 + 0.02, x1 - 0.02, y1 - 0.02, H + 2, 8, '#5d6b78');
+  if (mid) {   // big arched windows of the hall
+    if (alongX) { const yy = y1; for (const a of [-0.25, 0.15]) { lf(NIGHT ? '#ffe2a0' : K('#5f7f9c'), a, a + 0.14, yy, 8, 22); } }
+    else { const xx = x1; for (const a of [-0.25, 0.15]) rf(NIGHT ? '#ffe2a0' : K('#5f7f9c'), xx, a, a + 0.14, 8, 22); }
+  }
+  if (l === 1) {   // the clock tower
+    const tx = alongX ? 0.5 : 0, ty = alongX ? 0 : 0.5;
+    prism(-0.12 + tx * 0.6, -0.12 + ty * 0.6, 0.12 + tx * 0.6, 0.12 + ty * 0.6, H, H + 26, '#e8dcc0');
+    clockFace(0.12 + tx * 0.6, ty * 0.6, H + 19, 3.2); clockFace(tx * 0.6, 0.12 + ty * 0.6, H + 19, 3.2);
+    hip(-0.14 + tx * 0.6, -0.14 + ty * 0.6, 0.14 + tx * 0.6, 0.14 + ty * 0.6, H + 26, 13, '#5d6b78');
+    flag(tx * 0.6, ty * 0.6, H + 39, 7, '#2d5fa8'); mark('lights', tx * 0.6, ty * 0.6, H + 46);
+  }
+}
+function platformSprite(alongX, lv) {   // two side platforms; small canopies until the great hall covers them
+  const plat = (b0, b1) => alongX ? prism(-0.5, b0, 0.5, b1, 0, 2.4, '#bdb6a6', '#ddd6c6') : prism(b0, -0.5, b1, 0.5, 0, 2.4, '#bdb6a6', '#ddd6c6');
+  plat(-0.5, -0.27);
+  if (alongX) tq(K('#e0b030'), -0.5, -0.29, 0.5, -0.27, 2.5); else tq(K('#e0b030'), -0.29, -0.5, -0.27, 0.5, 2.5);
+  plat(0.27, 0.5);
+  if (alongX) tq(K('#e0b030'), -0.5, 0.27, 0.5, 0.29, 2.5); else tq(K('#e0b030'), 0.27, -0.5, 0.29, 0.5, 2.5);
+  for (const b of [-0.4, 0.4]) {
+    const P = a => alongX ? [a, b] : [b, a];
+    if (!lv) { for (const a of [-0.3, 0.3]) { const [x, y] = P(a); ln(K('#59606b'), 0.8, pj(x, y, 2.4), pj(x, y, 11)); } const [xa, ya] = P(-0.45), [xb, yb] = P(0.45); alongX ? prism(xa, ya - 0.1, xb, yb + 0.1, 11, 12, '#8b929c', '#c9ccd1') : prism(xa - 0.1, ya, xb + 0.1, yb, 11, 12, '#8b929c', '#c9ccd1'); }
+    else { const [x, y] = P(0); lamp(x, y, 2.4, '#ffe9c0'); }
+  }
+}
+function hallSprite(alongX, end) {   // one bay of the arched glass hall over the platforms
+  const n = 8, z = 14, rh = 16, A = k => { const t = Math.PI * k / n; return [0.5 * Math.cos(t), z + rh * Math.sin(t)]; };
+  const P = (a, b, zz) => alongX ? pj(a, b, zz) : pj(b, a, zz);
+  for (const s of [-0.5, 0.5]) { const p = P(-0.45, s, 0), q = P(0.45, s, 0); ln(K('#59606b'), 1, p, P(-0.45, s, z)); ln(K('#59606b'), 1, q, P(0.45, s, z)); }
+  for (let k = n - 1; k >= 0; k--) {
+    const [b0, z0] = A(k + 1), [b1, z1] = A(k), sh = 0.75 + 0.25 * Math.sin(Math.PI * (k + 0.5) / n);
+    ctx.globalAlpha = NIGHT ? 0.85 : 0.6;
+    quad(NIGHT ? 'rgba(255,226,160,.55)' : K('#a9d3e6', sh), P(-0.5, b0, z0), P(0.5, b0, z0), P(0.5, b1, z1), P(-0.5, b1, z1));
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = K('#4f5b68'); ctx.lineWidth = 0.9;
+  for (const a of [-0.5, -0.25, 0, 0.25, 0.5]) { ctx.beginPath(); for (let k = 0; k <= n; k++) { const [b, zz] = A(k), p = P(a, b, zz); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); } ctx.stroke(); }
+  ctx.lineWidth = 0.5; for (const k of [2, 4, 6]) { const [b, zz] = A(k); ln(K('#4f5b68'), 0.5, P(-0.5, b, zz), P(0.5, b, zz)); }
+  if (end) {   // the glazed end of the hall with a clock in the gable
+    ctx.globalAlpha = NIGHT ? 0.9 : 0.7; ctx.fillStyle = NIGHT ? 'rgba(255,226,160,.6)' : K('#bfe0ee'); ctx.beginPath();
+    for (let k = 0; k <= n; k++) { const [b, zz] = A(k), p = P(0.5, b, zz); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+    for (const b of [-0.25, 0, 0.25]) ln(K('#4f5b68'), 0.6, P(0.5, b, z), P(0.5, b, z + rh * Math.sqrt(1 - 4 * b * b)));
+    const c = P(0.5, 0, z + rh * 0.62); circle(NIGHT ? '#fff4d6' : K('#fbf7ee'), c[0], c[1], 2.6); ln(K('#2b3442'), 0.5, c, [c[0], c[1] - 1.8]); ln(K('#2b3442'), 0.5, c, [c[0] + 1.3, c[1]]);
+  }
+}
+function drawRailObj(x, y, c, i, z, sl) {
+  if (c.tn) { railTunnel(x, y, z, c, i); return; }
+  const zz = c.w ? 0.4 : z, st = c.v & 7, lv = c.v >> 3, [din] = railDirs(i), alongX = din[0] !== 0;
+  if (st) blit(getSprite('xS' + (alongX ? 1 : 0) + lv, 20, 7800 + lv, () => platformSprite(alongX, lv)), OX, OY - zz);
+  else if (!LOD && railIdx[i] % 3 === 0) {   // overhead line masts
+    SLP = sl; const [d0, d1] = railDirs(i), p = railPt(d0, d1, 0.5, 0.36), q = railPt(d0, d1, 0.5, -0.24), steel = K('#7d838c');
+    ln(steel, 0.9, pj(p[0], p[1], zz), pj(p[0], p[1], zz + 15)); ln(steel, 0.7, pj(p[0], p[1], zz + 14), pj(q[0], q[1], zz + 14));
+    SLP = null;
+  }
+  const rb = railB[i]; if (rb && !STATIC) { SLP = c.w ? null : sl; for (const e of rb) drawTrainCar(e, zz); SLP = null; }
+  if (st && lv) { const R = S.rail, k = railIdx[i], end = k === (din[0] + din[1] > 0 ? R.st[1] : R.st[0]); blit(getSprite('xH' + (alongX ? 1 : 0) + (end ? 1 : 0), 40, 7900, () => hallSprite(alongX, end)), OX, OY - zz, xray ? 0.22 : 1); }
+}
+function railTunnel(x, y, z, c, i) {   // forest over the bore, a portal where the line comes out
+  const v = c.v % 8; treeAt(-0.26, -0.28, z, 0.9, 1); treeAt(0.28, 0.24, z, 0.8, v % 2);
+  SLP = null;
+  const p = S.rail.path, k = railIdx[i];
+  for (const j of [p[k - 1], p[k + 1]]) {
+    if (j === undefined || S.grid[j].tn) continue;
+    const dx = j % N - x, dy = (j / N | 0) - y, ez = dx ? (vAt(x + (dx > 0 ? 1 : 0), y) + vAt(x + (dx > 0 ? 1 : 0), y + 1)) / 2 : (vAt(x, y + (dy > 0 ? 1 : 0)) + vAt(x + 1, y + (dy > 0 ? 1 : 0))) / 2, top = ez + 16;
+    if (dx > 0) { prism(0.36, -0.48, 0.5, 0.48, ez, top, '#b9ae96', '#cfc5ae'); rf(K('#16191e'), 0.5, -0.34, 0.34, ez, ez + 9); rf(K('#16191e'), 0.5, -0.24, 0.24, ez + 9, ez + 11.5); }
+    else if (dy > 0) { prism(-0.48, 0.36, 0.48, 0.5, ez, top, '#b9ae96', '#cfc5ae'); lf(K('#16191e'), -0.34, 0.34, 0.5, ez, ez + 9); lf(K('#16191e'), -0.24, 0.24, 0.5, ez + 9, ez + 11.5); }
+    else if (dx < 0) prism(-0.5, -0.48, -0.36, 0.48, ez, top, '#b9ae96', '#cfc5ae');
+    else prism(-0.48, -0.5, 0.48, -0.36, ez, top, '#b9ae96', '#cfc5ae');
+  }
+}
+function drawTrainCar(e, z) {
+  const { t, c, x, y, hx, hy } = e, head = c === 0, tail = c === t.cars - 1, lit = nightLive > 0.4, L = 0.37, Wd = 0.058;
+  if (LOD) { rbox(x, y, hx, hy, -L, L, -Wd, Wd, z + 1, z + 6, head ? '#c8372d' : t.fr ? CONT[(c + t.ph) % 6] : '#e8eaec'); return; }
+  rbox(x, y, hx, hy, -L + 0.05, L - 0.05, -Wd * 0.8, Wd * 0.8, z + 0.2, z + 1.2, '#2b3038');
+  if (t.fr && !head) {   // a container flat
+    rbox(x, y, hx, hy, -L, L, -Wd, Wd, z + 1.2, z + 2, '#59606b');
+    rbox(x, y, hx, hy, -L + 0.02, -0.01, -Wd * 0.95, Wd * 0.95, z + 2, z + 5.4, CONT[(c * 2 + t.ph) % 6]);
+    rbox(x, y, hx, hy, 0.01, L - 0.02, -Wd * 0.95, Wd * 0.95, z + 2, z + 5.4, CONT[(c * 2 + t.ph + 1) % 6]);
+    return;
+  }
+  const body = head ? (t.fr ? '#2f7d57' : '#c8372d') : '#eceae4', roof = head ? '#59606b' : '#9aa3ad';
+  rbox(x, y, hx, hy, -L, L, -Wd, Wd, z + 1.2, z + 6.6, body, roof);
+  if (!head) { rbox(x, y, hx, hy, -L, L, -Wd - 0.002, Wd + 0.002, z + 1.9, z + 2.6, ['#2d5fa8', '#c8372d', '#2f7d57'][t.ph % 3]); rbox(x, y, hx, hy, -L + 0.03, L - 0.03, -Wd - 0.003, Wd + 0.003, z + 3.4, z + 5.1, lit ? '#ffe9a8' : '#3a4656'); }
+  else {
+    rbox(x, y, hx, hy, L - 0.06, L + 0.004, -Wd - 0.002, Wd + 0.002, z + 3.6, z + 5.4, '#2b3442');
+    const p = pj(x, y, z + 6.6); ln(K('#2b3038'), 0.6, p, [p[0] + 2, p[1] - 3]); ln(K('#2b3038'), 0.6, [p[0] + 2, p[1] - 3], [p[0] - 1, p[1] - 4]);
+  }
+  if (lit && (head || tail)) { const f = head ? 1 : -1, p = pj(x + hx * L * f, y + hy * L * f, z + 2.5); circle(head ? '#fff6cf' : '#ff3b30', p[0], p[1], 0.9); if (head) { const g = pj(x + hx * (L + 0.3), y + hy * (L + 0.3), z); drawGlow(g[0], g[1], 12, 6, 'rgba(255,240,190,.9)', 0.5 * nightLive); } }
+}
+function drawCrossing(x, y, c, i, z, sl) {
+  const [din] = railDirs(i), alongX = din[0] !== 0;
+  if (c.l === 2) {   // over the freeway on a little bridge
+    SLP = null;
+    if (alongX) { prism(-0.5, -0.36, 0.5, 0.36, z + 10, z + 13.6, '#aab0b8', '#978d7d'); for (const xx of [-0.48, 0.42]) prism(xx, -0.3, xx + 0.06, 0.3, z, z + 10, '#c9ccd1'); }
+    else { prism(-0.36, -0.5, 0.36, 0.5, z + 10, z + 13.6, '#aab0b8', '#978d7d'); for (const yy of [-0.48, 0.42]) prism(-0.3, yy, 0.3, yy + 0.06, z, z + 10, '#c9ccd1'); }
+    trackBed(i, z + 13.6, false);
+  } else if (!LOD) {   // barriers come down while a train is near
+    const k = railIdx[i]; let down = false;
+    if (!STATIC) for (const t of trains) { const head = t.p, tail = t.p - t.dir * (t.cars - 1) * CARL; if (k > Math.min(head, tail) - 3 && k < Math.max(head, tail) + 3) down = true; }
+    SLP = sl;
+    const P = (a, b, zz) => alongX ? pj(a, b, zz) : pj(b, a, zz);
+    for (const s of [-1, 1]) {   // a post on each side of the tracks; the arm swings down across the street
+      const p = P(-0.42 * s, 0.44 * s, z), arm = P(-0.42 * s, 0.44 * s, z + 4);
+      ln(K('#e8e4da'), 1, p, P(-0.42 * s, 0.44 * s, z + 6.5));
+      if (down) {
+        const q = P(0.36 * s, 0.44 * s, z + 4); ctx.setLineDash([1.6, 1.6]); ln('#d9534f', 1.1, arm, q); ctx.setLineDash([]);
+        if (Math.floor(now / 400 + (s > 0 ? 1 : 0)) % 2) { const l = P(-0.42 * s, 0.44 * s, z + 7); circle('#ff3b30', l[0], l[1], 1); if (nightLive > 0.3) drawGlow(l[0], l[1], 7, 7, 'rgba(255,60,48,.9)', nightLive); }
+      } else ln(K('#d9534f'), 1.1, arm, P(-0.42 * s, 0.44 * s, z + 15));
+    }
+    SLP = null;
+  }
+  const rb = railB[i]; if (rb && !STATIC) { SLP = c.l === 2 ? null : sl; for (const e of rb) drawTrainCar(e, railZ(c)); SLP = null; }
+}
+function bikeDock(x, y, z) {   // a row of hire bikes on the pavement
+  const ax = isRoad(x + 1, y), col = ['#1fa3a0', '#3b8fd9', '#e0a030', '#d9534f'][(x + y) % 4], k = K('#2b3442');
+  const P = (a, b) => ax ? pj(a, b, z) : pj(b, a, z);
+  const t = P(-0.36, 0.45); ctx.fillStyle = K('#59606b'); ctx.fillRect(t[0] - 0.7, t[1] - 4.5, 1.4, 4.5); ctx.fillStyle = K(col); ctx.fillRect(t[0] - 0.9, t[1] - 5.4, 1.8, 1.6);
+  ctx.lineWidth = 0.45;
+  for (let j = 0; j < 5; j++) {
+    const a = -0.22 + j * 0.11, w0 = P(a, 0.41), w1 = P(a, 0.49);
+    ctx.strokeStyle = k; ctx.beginPath(); ctx.arc(w0[0], w0[1] - 1, 1, 0, 6.3); ctx.moveTo(w1[0] + 1, w1[1] - 1); ctx.arc(w1[0], w1[1] - 1, 1, 0, 6.3); ctx.stroke();
+    ln(K(col), 0.9, [w0[0], w0[1] - 1.6], [w1[0], w1[1] - 1.6]);
+  }
+}
+function harbourSprite(l, v) {   // z = 1 is the quay; d points out to open water, along the quay is the other way
+  const d = DIRS[v & 3], j = v >> 2, A = (a0, a1, b0, b1, z0, z1, hex, top) => obox(0, 0, d, a0, a1, b0, b1, z0, z1, hex, top);
+  if (l === 0) {   // container stacks
+    for (const a of [-0.25, 0.2]) for (const b of [-0.3, 0.02, 0.32]) { const n = 1 + (Math.abs(a * 10 + b * 7 + j * 3) | 0) % 3; for (let k = 0; k < n; k++) A(a - 0.17, a + 0.17, b - 0.12, b + 0.12, 1 + k * 3.2, 4 + k * 3.2, cpick(k + Math.round(b * 10) + j)); }
+    lamp(0.44 * d[0] + 0.44 * d[1], 0.44 * d[1] + 0.44 * d[0], 1, '#fff0c0');
+    return;
+  }
+  if (l === 2) {   // ferry terminal
+    A(-0.4, 0.3, -0.4, 0.4, 1, 13, '#e8e4da', '#2f7d57'); A(-0.4, 0.31, -0.42, 0.42, 6, 10, NIGHT ? '#ffe9a8' : '#7fb2d9');
+    flag(0.3 * d[0], 0.3 * d[1], 13, 8, '#2f7d57'); return;
+  }
+  if (l === 5) { A(0.3, 0.62, -0.12, 0.12, -1, 1.2, '#8b929c', '#b9bcc2'); lamp(0.4 * d[0] - 0.3 * d[1], 0.4 * d[1] - 0.3 * d[0], 1, '#fff0c0'); return; }
+  // l === 1: a section of the ship alongside (bow, midships, stern), and a gantry crane on every other bay
+  const sa = 0.66, sb = 1.12, bow = j === 0, stern = j === 2;
+  A(sa, sb, bow ? -0.2 : -0.5, 0.5, -3, 3.4, '#24324a', '#6d737c'); A(sa, sb, bow ? -0.2 : -0.5, 0.5, -3, -1.4, '#a8483a');
+  if (bow) A(sa + 0.06, sb - 0.06, -0.42, -0.2, -2, 2.6, '#24324a', '#6d737c');
+  for (let b = (bow ? -0.12 : -0.42); b < (stern ? 0.12 : 0.45); b += 0.19) { const n = 2 + (Math.abs(b * 13 + j) | 0) % 2; for (let k = 0; k < n; k++) A(sa + 0.04, sb - 0.04, b, b + 0.17, 3.4 + k * 3, 6.4 + k * 3, cpick(k + j * 2 + Math.round(b * 10))); }
+  if (stern) { A(sa + 0.04, sb - 0.04, 0.2, 0.42, 3.4, 18, '#f4f1ea'); A(sa + 0.03, sb - 0.03, 0.21, 0.41, 14, 16, NIGHT ? '#ffe9a8' : '#2b3442'); A(sa + 0.18, sb - 0.18, 0.36, 0.44, 18, 24, '#2b3442', '#d9534f'); }
+  if (j % 2) return;
+  const red = j ? '#2d5fa8' : '#d9534f', lt = '#e8e4da';
+  for (const a of [-0.3, 0.36]) for (const b of [-0.3, 0.3]) A(a - 0.03, a + 0.03, b - 0.03, b + 0.03, 1, 46, red);
+  for (const a of [-0.3, 0.36]) A(a - 0.04, a + 0.04, -0.34, 0.34, 44, 48, red);
+  A(-0.62, 1.4, -0.05, 0.05, 50, 54, lt, red);
+  for (const b of [-0.3, 0.3]) A(-0.3, 0.36, b - 0.03, b + 0.03, 46, 50, red);
+  A(-0.6, -0.3, -0.12, 0.12, 50, 58, lt, red);
+  const ap = opt(0, 0, d, -0.1, 72), tip = opt(0, 0, d, 1.4, 54), bk = opt(0, 0, d, -0.6, 54);
+  ln(K(red), 1.4, opt(0, 0, d, -0.1, 54), ap); ln(K('#59606b'), 0.6, ap, tip); ln(K('#59606b'), 0.6, ap, bk);
+  if (NIGHT) { circle('#ff3b30', ap[0], ap[1], 1); }
+  mark('lights', -0.1 * d[0], -0.1 * d[1], 72);
+}
+function drawBarge(b, tx, ty) {
+  const x = b.x - tx, y = b.y - ty, hx = b.hx, hy = b.hy, z = -3 + Math.sin(now / 700 + b.ph) * 0.3, lit = nightLive > 0.45;
+  const wk = pj(x - hx * 0.32, y - hy * 0.32, -3); ctx.fillStyle = `rgba(255,255,255,${(0.22 * (1 - nightLive * 0.6)).toFixed(3)})`; ctx.beginPath(); ctx.ellipse(wk[0], wk[1], 5, 2, 0, 0, 6.3); ctx.fill();
+  if (b.kind === 0) {   // a péniche: long and low, the hold under tarpaulins, the wheelhouse aft
+    rbox(x, y, hx, hy, -0.34, 0.34, -0.07, 0.07, z, z + 2.4, '#2b3442', '#6b4630');
+    rbox(x, y, hx, hy, -0.16, 0.3, -0.056, 0.056, z + 2.4, z + 3.6, ['#3b6d8c', '#8f2f25', '#3f7f4f'][Math.round(b.ph) % 3]);
+    rbox(x, y, hx, hy, -0.33, -0.2, -0.05, 0.05, z + 2.4, z + 6, '#f4f1ea', '#c8372d');
+    rbox(x, y, hx, hy, -0.33, -0.2, -0.052, 0.052, z + 4.2, z + 5.2, lit ? '#ffe9a8' : '#2b3442');
+  } else if (b.kind === 1 || b.kind === 3) {   // a tour boat under a glass roof
+    const L = b.kind === 3 ? 0.2 : 0.3;
+    rbox(x, y, hx, hy, -L, L, -0.065, 0.065, z, z + 2, '#f4f1ea', '#d9cfb8');
+    rbox(x, y, hx, hy, -L + 0.05, L - 0.06, -0.055, 0.055, z + 2, z + 4.4, lit ? '#ffe2a0' : '#9fd0ea', lit ? '#fff0c8' : '#cfe9f5');
+  } else {   // a small motor launch
+    rbox(x, y, hx, hy, -0.12, 0.12, -0.04, 0.04, z, z + 1.6, '#c8372d', '#f4f1ea');
+    rbox(x, y, hx, hy, -0.06, 0.02, -0.03, 0.03, z + 1.6, z + 3, '#f4f1ea');
+  }
+  if (lit) { const p = pj(x, y, z + 4); drawGlow(p[0], p[1] + 4, 12, 6, 'rgba(255,220,150,.8)', 0.4 * nightLive); }
+}
+function drawFerry(b, tx, ty) {
+  const x = b.x - tx, y = b.y - ty, hx = b.hx, hy = b.hy, z = -3 + Math.sin(now / 650 + b.ph) * 0.4, lit = nightLive > 0.45;
+  const wk = pj(x - hx * 0.4, y - hy * 0.4, -3); ctx.fillStyle = `rgba(255,255,255,${(0.3 * (1 - nightLive * 0.6)).toFixed(3)})`; ctx.beginPath(); ctx.ellipse(wk[0], wk[1], 8, 3, 0, 0, 6.3); ctx.fill();
+  rbox(x, y, hx, hy, -0.3, 0.3, -0.09, 0.09, z, z + 2.6, '#2d5fa8', '#e9e4d6');
+  rbox(x, y, hx, hy, -0.26, 0.26, -0.085, 0.085, z + 2.6, z + 5.4, '#f4f1ea');
+  rbox(x, y, hx, hy, -0.25, 0.25, -0.087, 0.087, z + 3.4, z + 4.6, lit ? '#ffe9a8' : '#2b3442');
+  rbox(x, y, hx, hy, -0.16, 0.16, -0.065, 0.065, z + 5.4, z + 7.6, '#f4f1ea', '#2d5fa8');
+  rbox(x, y, hx, hy, -0.03, 0.03, -0.025, 0.025, z + 7.6, z + 11, '#2d5fa8', '#2b3442');
+  if (lit) { const p = pj(x, y, z + 6); drawGlow(p[0], p[1] + 6, 18, 8, 'rgba(255,220,150,.8)', 0.45 * nightLive); }
+}
+// ---- the metro: each line its own colour, drawn like the map on the station wall -------------------------------------
+function metroLines(st) {
+  const key = st.join(','); if (key === metroKey) return metroL;
+  metroKey = key;
+  const P = st.map(i => [i % N, i / N | 0]), mx = P.reduce((s, p) => s + p[0], 0) / P.length, my = P.reduce((s, p) => s + p[1], 0) / P.length;
+  const nl = st.length >= 10 ? 4 : st.length >= 7 ? 3 : st.length >= 4 ? 2 : 1, dirs = [];
+  for (let k = 0; k < nl; k++) { const a = k * Math.PI / nl + 0.35; dirs.push([Math.cos(a), Math.sin(a)]); }
+  const lines = dirs.map(() => []);
+  P.forEach(([x, y], s) => {
+    const dd = dirs.map(([ux, uy]) => Math.abs((x - mx) * uy - (y - my) * ux));
+    let any = false; dd.forEach((d, k) => { if (d < 4.5) { lines[k].push(s); any = true; } });
+    if (!any) lines[dd.indexOf(Math.min(...dd))].push(s);
+  });
+  metroL = lines.map((l, k) => l.sort((a, b) => ((P[a][0] - mx) * dirs[k][0] + (P[a][1] - my) * dirs[k][1]) - ((P[b][0] - mx) * dirs[k][0] + (P[b][1] - my) * dirs[k][1])).map(s => st[s])).filter(l => l.length >= 2);
+  return metroL;
+}
+function metroSign(px, py, r) {   // the M roundel over an entrance
+  if (nightLive > 0.3) drawGlow(px, py, 9, 9, 'rgba(255,61,81,.9)', nightLive);
+  circle(nightLive > 0.3 ? '#ff3d51' : K('#d7263d'), px, py, r);
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.3; ctx.lineJoin = 'miter'; ctx.beginPath();
+  ctx.moveTo(px - r * 0.55, py + r * 0.5); ctx.lineTo(px - r * 0.55, py - r * 0.5); ctx.lineTo(px, py + r * 0.15); ctx.lineTo(px + r * 0.55, py - r * 0.5); ctx.lineTo(px + r * 0.55, py + r * 0.5); ctx.stroke();
 }
 
 // =====================================================================
@@ -4877,6 +5947,7 @@ function frame(t) {
   acc += dt * S.speed;
   while (acc >= TICK_MS) { acc -= TICK_MS; tick(); }
   updateWeather(dt); updateCars(dt); updateBoats(dt); updateTrams(dt); updateMonos(dt); updateFlight(dt); updateDisasters(dt);
+  updateEurope(dt);
   if (nightLive > 0.9 && stats.pop >= 300) { fwTimer -= dt; if (fwTimer <= 0) { fwTimer = 14000 + Math.random() * 20000; fireworkShow(2 + Math.random() * 4 | 0); } }
   draw(dt);
   requestAnimationFrame(frame);
