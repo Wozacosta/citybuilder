@@ -508,6 +508,7 @@ function place(x, y) {
   c.l = ROADK[tool] || 0; c.d = 0;
   c.t = { road: 'r', bike: 'r', free: 'r', ped: 'r', park: 'p', casino: 'K', marina: 'M', monu: 'L', tower: 'V', doze: c.w ? 'w' : 'g' }[tool] || tool;
   c.tn = c.t === 'r' && c.h >= 5 ? 1 : 0;
+  if (c.t === 'r') c.v = 0;   // a plain street
   if (c.tn && !S.tunnelSaid) { S.tunnelSaid = 1; toast('🚇 The road bores a tunnel through the mountain'); }
   if (tool === 'tower') { c.v = (S.tow || 0) % TOWER.length; S.tow = (S.tow || 0) + 1; toast('Built: ' + TOWER[c.v]); }
   if (tool === 'monu') { c.v = (S.monu || 0) % MONU.length; S.monu = (S.monu || 0) + 1; toast('Built: ' + MONU[c.v].name); }
@@ -2631,7 +2632,7 @@ function carLane(c, front, lat) {
 }
 function drawCar(c, front) {   // OX/OY already at the tile; front = car is on its destination tile
   if (c.nx === c.x && c.ny === c.y) return;
-  const fw = at(c.x, c.y).l === 2 && at(c.nx, c.ny).l === 2, lat = fw ? (c.lane ? 0.33 : 0.12) : 0.14;
+  const fw = at(c.x, c.y).l === 2 && at(c.nx, c.ny).l === 2, lat = fw ? (c.lane ? 0.33 : 0.12) : Math.min(0.14, roadHW(front ? at(c.nx, c.ny) : at(c.x, c.y)) * 0.5);
   const [lx, ly, d] = carLane(c, front, lat);
   const L = c.bus ? 0.1 : 0.065, W = 0.04, H = c.bus ? 5.2 : 2.3;
   rbox(lx, ly, d, -L, L, -W, W, 0.4, H, c.col, c.bus ? '#f4f1ea' : c.col);
@@ -2800,7 +2801,8 @@ function drawGround(x, y, c, i) {
   else if (c.w) {
     gtop(K(SEA, 0.93), -3);   // the swell, sparkles and reflections are drawn live on top: see groundFx
     if (c.t === 'r') {   // bridge deck
-      prism(-0.5, -0.5, 0.5, 0.5, -1.6, 0, '#aab0b8', ROADBASE[c.l || 0]);
+      prism(-0.5, -0.5, 0.5, 0.5, -1.6, 0, '#aab0b8', (c.l || 0) < 2 ? '#c9ccd1' : ROADBASE[c.l || 0]);
+      if ((c.l || 0) < 2) street(x, y, 0, c.l || 0, roadHW(c), 1);
       ln(K('#8b929c'), 1.6, pj(-0.3, 0.5, -3), pj(-0.3, 0.5, -1.6)); ln(K('#8b929c'), 1.6, pj(0.5, -0.3, -3), pj(0.5, -0.3, -1.6));
       roadTop(x, y, 0, true, c.l || 0);
     }
@@ -2808,20 +2810,23 @@ function drawGround(x, y, c, i) {
   else if (c.t === 'r' && !c.tn) {
     const k = c.l || 0, bd = k < 2 ? bendOf(x, y) : null;
     if (bd) {   // a street turning a corner sweeps round it
-      gtop(K('#b9b6ad', sf), z);
-      const R = (rr, a) => pj(bd[0] * (0.5 - rr * Math.cos(a)), bd[1] * (0.5 - rr * Math.sin(a)), z);
+      gtop(K(PAVE, sf), z);
+      const R = (rr, a) => pj(bd[0] * (0.5 - rr * Math.cos(a)), bd[1] * (0.5 - rr * Math.sin(a)), z), hw = roadHW(c);
       ctx.fillStyle = ctx.strokeStyle = K(ROADBASE[k], sf); ctx.lineWidth = 0.6; ctx.beginPath();
-      for (let j = 0; j <= 8; j++) { const p = R(0.9, j / 8 * 1.5708); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
-      for (let j = 8; j >= 0; j--) { const p = R(0.1, j / 8 * 1.5708); ctx.lineTo(p[0], p[1]); }
+      for (let j = 0; j <= 8; j++) { const p = R(0.5 + hw, j / 8 * 1.5708); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+      for (let j = 8; j >= 0; j--) { const p = R(0.5 - hw, j / 8 * 1.5708); ctx.lineTo(p[0], p[1]); }
       ctx.closePath(); ctx.fill(); ctx.stroke();
       if (!LOD) {
-        ctx.strokeStyle = K('#e9e6dc'); ctx.lineWidth = 0.9; ctx.setLineDash([3, 3]); ctx.beginPath();
-        for (let j = 0; j <= 8; j++) { const p = R(0.5, j / 8 * 1.5708); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
-        ctx.stroke(); ctx.setLineDash([]);
-        if (k === 1) { ctx.strokeStyle = K('#3f9b6a'); ctx.lineWidth = 2.6; for (const rr of [0.17, 0.83]) { ctx.beginPath(); for (let j = 0; j <= 8; j++) { const p = R(rr, j / 8 * 1.5708); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); } ctx.stroke(); } }
+        if (hw >= 0.2) {
+          ctx.strokeStyle = K('#e9e6dc'); ctx.lineWidth = 0.9; ctx.setLineDash([3, 3]); ctx.beginPath();
+          for (let j = 0; j <= 8; j++) { const p = R(0.5, j / 8 * 1.5708); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+          ctx.stroke(); ctx.setLineDash([]);
+        }
+        if (k === 1) { ctx.strokeStyle = K('#3f9b6a'); ctx.lineWidth = 2.6; for (const rr of [0.56 - hw, 0.44 + hw]) { ctx.beginPath(); for (let j = 0; j <= 8; j++) { const p = R(rr, j / 8 * 1.5708); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); } ctx.stroke(); } }
         roadTop(x, y, z, false, -1);
       }
-    } else { gtop(K(ROADBASE[k], sf), z); roadTop(x, y, z, false, k); }
+    } else if (k >= 2) { gtop(K(ROADBASE[k], sf), z); roadTop(x, y, z, false, k); }
+    else { gtop(K(PAVE, sf), z); street(x, y, z, k, roadHW(c), sf); roadTop(x, y, z, false, k); }
   }
   else if (c.t === 'G') gtop(K('#d9d2c2'), z);
   else if (c.t === 'F') {   // funicular: two tracks on a gravel bed, following the slope
@@ -2894,6 +2899,19 @@ function groundFx(vis) {
 }
 const ROADBASE = ['#4a505c', '#4a505c', '#3b404a', '#d8ceb8'];
 const isRoad = (x, y) => { const n = at(x, y); return !!n && n.t === 'r'; };
+// streets come in widths: half the carriageway, in tiles (the rest is pavement)
+const RHW = [0.23, 0.16, 0.29];   // street, narrow lane, main road
+const roadHW = c => { const k = c.l || 0; return k === 2 ? 0.46 : k === 3 ? 0.5 : k === 1 ? 0.32 : RHW[c.v] || RHW[0]; };
+const PAVE = '#c4c0b6';
+function street(x, y, z, k, hw, sf) {   // the carriageway: a square in the middle and an arm towards each street it joins
+  const col = K(ROADBASE[k], sf), e = 0.012;
+  tq(col, -hw, -hw, hw, hw, z);
+  DIRS.forEach(([dx, dy]) => {
+    const n = at(x + dx, y + dy); if (!n || n.t !== 'r') return;
+    const aw = Math.min(hw, roadHW(n));
+    if (dx) tq(col, dx > 0 ? hw - e : -0.5, -aw, dx > 0 ? 0.5 : -hw + e, aw, z); else tq(col, -aw, dy > 0 ? hw - e : -0.5, aw, dy > 0 ? 0.5 : -hw + e, z);
+  });
+}
 function bendOf(x, y) {   // [sx, sy] towards the two streets a corner tile joins, or null
   const e = isRoad(x + 1, y), w = isRoad(x - 1, y), s = isRoad(x, y + 1), n = isRoad(x, y - 1);
   return e + w + s + n === 2 && e !== w && s !== n ? [e ? 1 : -1, s ? 1 : -1] : null;
@@ -2909,9 +2927,12 @@ function roadTop(x, y, z, bridge, kind) {
     for (let a = -2; a < 2; a++) for (let b = -2; b < 2; b++) if ((a + b) & 1) tq(p2, a * 0.25, b * 0.25, a * 0.25 + 0.25, b * 0.25 + 0.25, z);
     tq(K('#b3a68c'), -0.08, -0.08, 0.08, 0.08, z);
   } else {
-    const w = kind === 2 ? 0.46 : 0.4, side = K(kind === 2 ? '#9aa0a8' : bridge ? '#d3d8de' : '#b9b6ad');
-    if (!r[0]) tq(side, w, -0.5, 0.5, 0.5, z); if (!r[1]) tq(side, -0.5, -0.5, -w, 0.5, z);
-    if (!r[2]) tq(side, -0.5, w, 0.5, 0.5, z); if (!r[3]) tq(side, -0.5, -0.5, 0.5, -w, z);
+    const hw = roadHW(at(x, y));
+    if (kind === 2) {   // freeway shoulders (other streets already sit in their pavement)
+      const w = 0.46, side = K('#9aa0a8');
+      if (!r[0]) tq(side, w, -0.5, 0.5, 0.5, z); if (!r[1]) tq(side, -0.5, -0.5, -w, 0.5, z);
+      if (!r[2]) tq(side, -0.5, w, 0.5, 0.5, z); if (!r[3]) tq(side, -0.5, -0.5, 0.5, -w, z);
+    }
     const P = (dx, dy, a, o) => pj(dx * a - dy * o, dy * a + dx * o, z);
     if (kind === 2) {   // freeway: two lanes each way and a central barrier
       const edge = K('#e0b030'), bar = K('#cfd4da');
@@ -2922,17 +2943,18 @@ function roadTop(x, y, z, bridge, kind) {
         if (n <= 2) { const p0 = P(dx, dy, 0, 0), p1 = P(dx, dy, 0.5, 0); ln(K('#8b929c'), 2.2, p0, p1); ln(bar, 1.4, [p0[0], p0[1] - 1.2], [p1[0], p1[1] - 1.2]); }
       });
     } else {
-      if (n >= 3) {   // zebra crossings at junctions
+      if (n >= 3) {   // zebra crossings on each arm of a junction, as wide as that arm
         DIRS.forEach(([dx, dy], k) => {
           if (!r[k]) return;
-          for (let s = -0.3; s < 0.3; s += 0.12) {
-            if (dx) tq(line, dx * 0.34 - 0.05, s, dx * 0.34 + 0.05, s + 0.06, z); else tq(line, s, dy * 0.34 - 0.05, s + 0.06, dy * 0.34 + 0.05, z);
+          const aw = Math.min(hw, roadHW(at(x + dx, y + dy))), a = hw + 0.015, b = Math.min(0.49, hw + 0.11);
+          for (let s = -aw + 0.03; s < aw - 0.04; s += 0.1) {
+            if (dx) tq(line, dx > 0 ? a : -b, s, dx > 0 ? b : -a, s + 0.055, z); else tq(line, s, dy > 0 ? a : -b, s + 0.055, dy > 0 ? b : -a, z);
           }
         });
-      } else DIRS.forEach(([dx, dy], k) => { if (r[k]) dash(line, 0.9, pj(0, 0, z), pj(dx * 0.5, dy * 0.5, z), [3, 3]); });
+      } else if (hw >= 0.2) DIRS.forEach(([dx, dy], k) => { if (r[k]) dash(line, 0.9, pj(0, 0, z), pj(dx * 0.5, dy * 0.5, z), [3, 3]); });   // narrow lanes have no centre line
       if (kind === 1) {   // green bike lanes along both kerbs
-        const g = K('#3f9b6a'), a0 = n >= 3 ? 0.42 : 0;
-        DIRS.forEach(([dx, dy], k) => { if (r[k]) for (const o of [-0.33, 0.33]) quad(g, P(dx, dy, a0, o - 0.045), P(dx, dy, 0.5, o - 0.045), P(dx, dy, 0.5, o + 0.045), P(dx, dy, a0, o + 0.045)); });
+        const g = K('#3f9b6a'), a0 = n >= 3 ? hw : 0, o1 = hw - 0.06;
+        DIRS.forEach(([dx, dy], k) => { if (r[k]) for (const o of [-o1, o1]) quad(g, P(dx, dy, a0, o - 0.04), P(dx, dy, 0.5, o - 0.04), P(dx, dy, 0.5, o + 0.04), P(dx, dy, a0, o + 0.04)); });
       }
     }
   }
@@ -3117,7 +3139,8 @@ function roadLife(x, y, z, kind) {   // lamps, trees, walkers and cyclists
   if (kind === 1) {
     if (!lampHere && (x + y) % 2) treeAt(-0.45, -0.45, z, 0.45);
     const P = 7, c0 = alongX ? x : y, row = alongX ? y : x;   // riders glide along straight stretches
-    for (const [sp, lat, dir] of [[2600, 0.33, 1], [3100, -0.33, -1]]) {
+    const bl = roadHW(at(x, y)) - 0.06;
+    for (const [sp, lat, dir] of [[2600, bl, 1], [3100, -bl, -1]]) {
       const u = (now / sp + row * 2.3) % P, la = (((dir > 0 ? u - c0 : -u - c0) + 0.5) % P + P) % P - 0.5;
       if (la >= 0.5) continue;
       const p = alongX ? pj(la, lat, z) : pj(-lat, la, z);
@@ -3943,7 +3966,7 @@ function wetFx(vis, flat) {   // wet streets after rain: a sheen of sky by day, 
     for (let k = 0; k < vis.length; k += 2) {
       const x = vis[k], y = vis[k + 1], i = y * N + x, c = S.grid[i]; if (c.t !== 'r' || c.tn || (flat && !openRoad[i])) continue;
       const z = c.w ? 0 : gz(c); OX = (x - y) * HW; OY = (x + y) * HH;
-      const a = pj(-0.3, -0.3, z), b = pj(0.3, -0.3, z), d = pj(0.3, 0.3, z), e = pj(-0.3, 0.3, z);
+      const q = Math.min(0.3, roadHW(c)), a = pj(-q, -q, z), b = pj(q, -q, z), d = pj(q, q, z), e = pj(-q, q, z);
       ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(d[0], d[1]); ctx.lineTo(e[0], e[1]); ctx.closePath();
       if (nightLive > 0.3 && (x * 3 + y * 5) % 3 === 0) lamps.push(pj(-0.3, -0.3, z));
     }
@@ -3994,6 +4017,7 @@ function autoPlan(seed) {
   // ---- streets, the European way: rings around the old town, avenues that wander out from it, and lanes that
   // grow off them wherever land is still out of reach. Nothing is laid on a ruler.
   const rd = new Int8Array(M).fill(-1), cover = new Uint8Array(M);   // road kind per tile; tiles within reach of a road
+  const wd = new Uint8Array(M); let wcls = 0;   // how wide each new street is: 0 street, 1 narrow lane, 2 main road
   const isRd = (x, y) => inb(x, y) && (rd[idx(x, y)] >= 0 || S.grid[idx(x, y)].t === 'r');
   const reach = (x, y) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.abs(dx) + Math.abs(dy) <= 2 && inb(x + dx, y + dy)) cover[idx(x + dx, y + dy)] = 1; };
   S.grid.forEach((c, i) => { if (c.t === 'r') reach(i % N, i / N | 0); });
@@ -4003,7 +4027,7 @@ function autoPlan(seed) {
     if (rd[i] >= 0 || c.t === 'r') return true;
     if (!free(c)) return false;
     if (!force) for (const [ax, ay] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) if (isRd(x + ax, y + ay) + isRd(x + ax + 1, y + ay) + isRd(x + ax, y + ay + 1) + isRd(x + ax + 1, y + ay + 1) >= 3) return false;
-    rd[i] = k; reach(x, y); return true;
+    rd[i] = k; wd[i] = wcls; reach(x, y); return true;
   };
   const tun = new Uint8Array(M);
   const kindAt = (x, y, k) => Math.max(Math.abs(x - hx), Math.abs(y - hy)) <= 3.6 ? 3 : k;
@@ -4011,7 +4035,7 @@ function autoPlan(seed) {
   // is close, and (for lanes) ends where it meets another street
   const walk = (x0, y0, ang, len, kind, wob, lane, px = -9, py = -9) => {
     let fx = x0 + 0.5, fy = y0 + 0.5, ix = x0, iy = y0, laid = 0;
-    const bend = (r() - 0.5) * 0.06;
+    const bend = (r() - 0.5) * 0.06; wcls = lane ? (((x0 * 7919) ^ (y0 * 104729)) & 7) < 4 ? 0 : 1 : 2;   // lanes: half ordinary streets, half narrow
     for (let st = 0; st < len; st++) {
       ang += (r() - 0.5) * wob + bend;
       fx += Math.cos(ang); fy += Math.sin(ang);
@@ -4026,7 +4050,7 @@ function autoPlan(seed) {
           while (k <= (c.w ? 4 : 13) && inb(ix + dx * k, iy + dy * k) && !free(at(ix + dx * k, iy + dy * k)) && !isRd(ix + dx * k, iy + dy * k)) k++;
           const e = at(ix + dx * k, iy + dy * k);
           if (lane || !e || k > (c.w ? 4 : 13) || !(free(e) || e.t === 'r')) return laid;
-          for (let j = 0; j < k; j++) { const q = idx(ix + dx * j, iy + dy * j), g = S.grid[q]; if (g.t !== 'g' && g.t !== 't' && g.t !== 'w') return laid; rd[q] = g.w ? 0 : kind === 3 ? 0 : kind; if (!g.w) tun[q] = 1; }
+          for (let j = 0; j < k; j++) { const q = idx(ix + dx * j, iy + dy * j), g = S.grid[q]; if (g.t !== 'g' && g.t !== 't' && g.t !== 'w') return laid; rd[q] = g.w ? 0 : kind === 3 ? 0 : kind; wd[q] = wcls; if (!g.w) tun[q] = 1; }
           ix += dx * k; iy += dy * k; fx = ix + 0.5; fy = iy + 0.5; ang = Math.atan2(dy, dx);
         }
         const was = isRd(ix, iy);
@@ -4039,7 +4063,7 @@ function autoPlan(seed) {
     return laid;
   };
   const ring = (R, kind, wig) => {   // a wobbly loop around the old town
-    const ph = r() * 6.28, n = Math.ceil(R * 9); let px = null, py = null;
+    const ph = r() * 6.28, n = Math.ceil(R * 9); let px = null, py = null; wcls = 2;
     for (let k = 0; k <= n; k++) {
       const a = k / n * 6.2832, rr = R * (1 + wig * Math.sin(a * 3 + ph) + wig * 0.6 * Math.sin(a * 5 + ph * 2)), tx = Math.round(hx + Math.cos(a) * rr), ty = Math.round(hy + Math.sin(a) * rr * 0.92);
       if (px === null) { px = tx; py = ty; lay(px, py, kindAt(px, py, kind), true); continue; }
@@ -4064,16 +4088,17 @@ function autoPlan(seed) {
       const i = q[h], x = i % N, y = i / N | 0;
       for (const [dx, dy] of DIRS) { if (!inb(x + dx, y + dy)) continue; const j = idx(x + dx, y + dy); if (seen[j] === stamp2) continue; seen[j] = stamp2; if (isRd(x + dx, y + dy)) { hit = j; from = i; break; } if (free(S.grid[j])) q.push(j); }
     }
+    wcls = 1;
     if (hit < 0) { if (q.length >= 10 && pass === 0) { lay(ux, uy, 0, true); walk(ux, uy, r() * 6.28, 6 + (r() * 6 | 0), 0, 0.3, true); } continue; }   // cut off (an island, a far valley): give it a lane of its own
     const fxm = from % N, fym = from / N | 0, d = Math.hypot(ux - fxm, uy - fym);
     if (!lay(fxm, fym, kindAt(fxm, fym, 0))) continue;
     walk(fxm, fym, Math.atan2(uy - fym, ux - fxm) + (r() - 0.5) * 0.3, Math.ceil(d) + 3 + (r() * 6 | 0), 0, 0.28, true, hit % N, hit / N | 0);
   }
   S.grid.forEach((c, i) => {
-    if (!free(c)) { if (rd[i] >= 0 && (c.t === 'g' || c.t === 't' || c.t === 'w')) Object.assign(c, { t: 'r', l: rd[i], tn: tun[i] ? 1 : 0, d: 0 }); return; }
+    if (!free(c)) { if (rd[i] >= 0 && (c.t === 'g' || c.t === 't' || c.t === 'w')) Object.assign(c, { t: 'r', l: rd[i], tn: tun[i] ? 1 : 0, d: 0, v: wd[i] }); return; }
     const x = i % N, y = (i - x) / N, q = r();
     const dC = Math.hypot(x - cx, y - cy), dH = Math.max(Math.abs(x - hx), Math.abs(y - hy)), lat = (x - y) * side;
-    if (rd[i] >= 0) { c.t = 'r'; c.l = rd[i]; c.tn = 0; return; }
+    if (rd[i] >= 0) { c.t = 'r'; c.l = rd[i]; c.tn = 0; c.v = wd[i]; return; }
     let t;
     if (dH <= 2.6) t = q < 0.88 ? 'H' : 'p';                                             // old town at the heart
     else if (lat > N * 0.3 && c.h <= 1) t = q < 0.72 ? 'I' : q < 0.9 ? 'C' : 'p';        // docks and factories at one end
