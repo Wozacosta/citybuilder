@@ -2963,7 +2963,7 @@ function drawGlows(x, y, c) {
   else if (c.t === 'R' && c.l >= 2) drawGlow(px, py + 4, 36, 18, 'rgba(255,214,140,.9)', 0.18 * nightLive);
 }
 
-const carB = new Array(M).fill(null), boatB = new Array(M).fill(null);
+const carB = new Array(M).fill(null), boatB = new Array(M).fill(null), skyB = new Array(M).fill(null);
 let touched = [];
 function bucket(arr, i, v) { if (i < 0 || i >= M) return; if (!arr[i]) { arr[i] = []; touched.push([arr, i]); } arr[i].push(v); }
 
@@ -3034,6 +3034,7 @@ function drawObjects(x, y, c, i) {
   const cb = carB[i]; if (cb && !c.tn && !LOD && !STATIC) { OY -= z; for (const e of cb) { SLP = e[0] === 'mono' ? null : sl; e[0] === 'tram' ? drawTram(e) : e[0] === 'mono' ? drawMono(e, i) : drawCar(e[0], e[1]); } OY += z; SLP = null; }
   if (walkSet[i]) { SLP = sl; drawWalk(i, z); SLP = null; }
   const bb = boatB[i]; if (bb && !STATIC) for (const b of bb) drawBoat(b, x, y);
+  const kb = skyB[i]; if (kb && !STATIC) for (const e of kb) drawCable(e);
   if (fires.size && !STATIC && fires.has(i)) drawFire(OX, OY - z, i);
 }
 function zoneSprite(x, y, c) {   // the sprite of a zoned building: a baked 3D model, or a hand-drawn look
@@ -3331,7 +3332,7 @@ function draw(dt) {
       if (f < 0.5) { const q = path[k - 1], L = lanePos(a % N, a / N | 0, q === undefined ? d : st(q, a), d, f, 0); bucket(carB, a, ['tram', L[0], L[1], L[2], t.l]); }
       else { const q = path[k + 2], L = lanePos(b % N, b / N | 0, d, q === undefined ? d : st(b, q), f - 1, 0); bucket(carB, b, ['tram', L[0], L[1], L[2], t.l]); }
     }
-    bucketMonos();
+    bucketMonos(); bucketCables(); bucketFuni();
     for (const b of boats) { const bx = Math.round(b.x + 0.3), by = Math.round(b.y + 0.3); if (inb(bx, by)) bucket(boatB, idx(bx, by), b); }
   }
 
@@ -3652,36 +3653,58 @@ function cableways() {
     }
   }
 }
+// a gondola line: where its cable runs (t = 0 at the base, o = sideways offset in px) and how its cabins move
+function gondP(g, t, o) {
+  const ax = g[0] % N, ay = g[0] / N | 0, bx = g[1] % N, by = g[1] / N | 0, za = ztop(S.grid[g[0]]) + 12, zb = ztop(S.grid[g[1]]) + 12, len = Math.hypot(bx - ax, by - ay);
+  const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+  return [(x - y) * HW + o, (x + y) * HH - (za + (zb - za) * t) - 10 * Math.sin(t * 3.1416) * Math.min(1, len / 14), x, y, len];
+}
+function eachCable(fn) {   // pylons and cabins of every line: fn(kind, p, ground tile, extra)
+  for (const g of S.gond || []) {
+    const len = gondP(g, 0, 0)[4], n = Math.max(2, Math.round(len / 4)), cabs = Math.max(2, Math.round(len / 3.5));
+    for (let k = 1; k < n; k++) {
+      const p = gondP(g, k / n, 0), x = Math.round(p[2]), y = Math.round(p[3]), c = at(x, y); if (!c || c.w) continue;
+      fn('pylon', p, idx(x, y), (x + y) * HH - gz(c));
+    }
+    for (let k = 0; k < cabs; k++) for (const dir of [1, -1]) {
+      const u = (now / (len * 2600) + k / cabs) % 1, p = gondP(g, dir > 0 ? u : 1 - u, dir * 3), x = clamp(Math.round(p[2] + 0.5), 0, N - 1), y = clamp(Math.round(p[3] + 0.5), 0, N - 1);
+      fn('cab', p, idx(x, y), k);
+    }
+  }
+}
+function drawCable(e) {
+  const [kind, p, , v] = e, steel = K('#7d838c');
+  if (kind === 'funi') return drawFuniCar(e);
+  if (kind === 'pylon') { ln(K('#e8ecf0'), 2.2, [p[0], v], [p[0], p[1] - 2]); ln(steel, 1.6, [p[0] - 5, p[1] - 2], [p[0] + 5, p[1] - 2]); return; }
+  ln(steel, 0.5, p, [p[0], p[1] + 3]);
+  ctx.fillStyle = K(v % 2 ? '#d9534f' : '#e0a030'); ctx.fillRect(p[0] - 3, p[1] + 3, 6, 5.6);
+  ctx.fillStyle = nightLive > 0.4 ? '#ffe9a8' : K('#cfe9ff'); ctx.fillRect(p[0] - 2.3, p[1] + 4, 4.6, 2.2);
+}
+function bucketCables() { eachCable((kind, p, i, v) => bucket(skyB, i, [kind, p, i, v])); }   // close up, each is drawn with the tile under it
 function drawCableways() {
   SLP = null;
-  for (const g of S.gond || []) {   // pylons, two cables and the cabins that ride them
-    const ax = g[0] % N, ay = g[0] / N | 0, bx = g[1] % N, by = g[1] / N | 0, za = ztop(S.grid[g[0]]) + 12, zb = ztop(S.grid[g[1]]) + 12, len = Math.hypot(bx - ax, by - ay);
-    const P = (t, o) => { const x = ax + (bx - ax) * t, y = ay + (by - ay) * t; return [(x - y) * HW + o, (x + y) * HH - (za + (zb - za) * t) - 10 * Math.sin(t * 3.1416) * Math.min(1, len / 14)]; };
-    const steel = K('#7d838c'), n = Math.max(2, Math.round(len / 4));
-    for (let k = 1; k < n; k++) {
-      const t = k / n, x = Math.round(ax + (bx - ax) * t), y = Math.round(ay + (by - ay) * t), c = at(x, y); if (!c || c.w) continue;
-      const p = P(t, 0), gy = (x + y) * HH - gz(c);
-      ln(K('#e8ecf0'), 2.2, [p[0], gy], [p[0], p[1] - 2]); ln(steel, 1.6, [p[0] - 5, p[1] - 2], [p[0] + 5, p[1] - 2]);
-    }
-    for (const o of [-3, 3]) { ctx.strokeStyle = K('#2b3038'); ctx.lineWidth = 0.9; ctx.beginPath(); for (let k = 0; k <= 16; k++) { const p = P(k / 16, o); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); } ctx.stroke(); }
-    const cabs = Math.max(2, Math.round(len / 3.5));
-    for (let k = 0; k < cabs; k++) for (const dir of [1, -1]) {
-      const u = (now / (len * 2600) + k / cabs) % 1, p = P(dir > 0 ? u : 1 - u, dir * 3);
-      ln(steel, 0.5, p, [p[0], p[1] + 3]);
-      ctx.fillStyle = K(k % 2 ? '#d9534f' : '#e0a030'); ctx.fillRect(p[0] - 3, p[1] + 3, 6, 5.6);
-      ctx.fillStyle = nightLive > 0.4 ? '#ffe9a8' : K('#cfe9ff'); ctx.fillRect(p[0] - 2.3, p[1] + 4, 4.6, 2.2);
-    }
+  for (const g of S.gond || []) for (const o of [-3, 3]) {   // the cables, over everything
+    ctx.strokeStyle = K('#2b3038'); ctx.lineWidth = 0.9; ctx.beginPath();
+    for (let k = 0; k <= 16; k++) { const p = gondP(g, k / 16, o); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+    ctx.stroke();
   }
-  if (!LOD) for (const f of S.funi || []) {   // two cars on one cable: as one goes up the other comes down
+  if (LOD) eachCable((kind, p, i, v) => drawCable([kind, p, i, v]));   // far away, pylons and cabins are drawn over the cached city
+}
+function bucketFuni() {   // two cars on one cable: as one goes up the other comes down
+  for (const f of S.funi || []) {
     const m = f.length - 1, u = 0.5 - 0.5 * Math.cos(now / 9000 * 3.1416), v = S.grid[f[0]].v;
-    [[u, -0.13, '#c8372d'], [1 - u, 0.13, '#2d5fa8']].forEach(([w, lat, col]) => {
-      const p = clamp(w * m, 0.02, m - 0.02), k = Math.round(p), i = f[k], x = i % N, y = (i - x) / N, c = S.grid[i], o = (p - k) * (f[1] > f[0] ? 1 : -1);
-      OX = (x - y) * HW; OY = (x + y) * HH - gz(c); SLP = slopeArr[i];
-      obox(v ? lat : o, v ? o : lat, v ? [0, 1] : [1, 0], -0.17, 0.17, -0.06, 0.06, 0.4, 4.6, col, '#f4efdc');
-      obox(v ? lat : o, v ? o : lat, v ? [0, 1] : [1, 0], -0.15, 0.15, -0.062, 0.062, 2, 3.6, nightLive > 0.4 ? '#ffe9a8' : '#2b3442');
-    });
-    SLP = null;
+    for (const [w, lat, col] of [[u, -0.13, '#c8372d'], [1 - u, 0.13, '#2d5fa8']]) {
+      const p = clamp(w * m, 0.02, m - 0.02), k = Math.round(p), i = f[k], o = (p - k) * (f[1] > f[0] ? 1 : -1);
+      bucket(skyB, i, ['funi', [v ? lat : o, v ? o : lat, v ? [0, 1] : [1, 0]], i, col]);
+    }
   }
+}
+function drawFuniCar(e) {
+  const [, [a, b, d], i, col] = e, x = i % N, y = (i - x) / N, c = S.grid[i], keep = [OX, OY];
+  OX = (x - y) * HW; OY = (x + y) * HH - gz(c); SLP = slopeArr[i];
+  obox(a, b, d, -0.17, 0.17, -0.06, 0.06, 0.4, 4.6, col, '#f4efdc');
+  obox(a, b, d, -0.15, 0.15, -0.062, 0.062, 2, 3.6, nightLive > 0.4 ? '#ffe9a8' : '#2b3442');
+  SLP = null; [OX, OY] = keep;
 }
 
 // =====================================================================
