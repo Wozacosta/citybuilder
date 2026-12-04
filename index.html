@@ -3630,7 +3630,7 @@ function cableways() {
     if (top >= 0) {
       const tx = top % N, ty = top / N | 0; let base = -1, bd = 1e9;
       S.grid.forEach((c, i) => { if (!open(c) || c.h > 2 || !access[i]) return; const d = Math.hypot(i % N - tx, (i / N | 0) - ty); if (d >= 7 && d < bd) { bd = d; base = i; } });
-      if (base >= 0 && bd <= 34) { for (const i of [base, top]) Object.assign(S.grid[i], { t: 'G', l: 0, d: 0 }); S.gond.push([base, top]); computeMaps(); news('🚡 A gondola now glides from town up to the summit'); }
+      if (base >= 0 && bd <= 34) { for (const i of [base, top]) Object.assign(S.grid[i], { t: 'G', l: 0, d: 0 }); S.gond.push([base, top]); computeMaps(); news(S.gond.length > 1 ? '🚡 A second gondola line opens to another summit' : '🚡 A gondola now glides from town up to the summit'); }
     }
   }
   if (S.funi.length < (stats.pop >= 5000 ? 2 : stats.pop >= 1200 ? 1 : 0)) {   // straight up the steepest slope next to a street
@@ -3648,7 +3648,7 @@ function cableways() {
     });
     if (best) {
       best.run.forEach((i, k) => Object.assign(S.grid[i], { t: 'F', l: k === 0 ? (best.rev ? 2 : 1) : k === best.run.length - 1 ? (best.rev ? 1 : 2) : 0, v: best.v, d: 0 }));
-      S.funi.push(best.run); computeMaps(); news('🚞 A funicular now climbs the hillside');
+      S.funi.push(best.run); computeMaps(); news(S.funi.length > 1 ? '🚞 A second funicular opens on another slope' : '🚞 A funicular now climbs the hillside');
     }
   }
 }
