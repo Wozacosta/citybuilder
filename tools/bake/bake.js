@@ -10,5 +10,5 @@ run('bake.html', async p => {
   }
   fs.writeFileSync(__dirname + '/baked.json', JSON.stringify(o));
   const kb = a => Math.round(a.reduce((n, s) => n + s.length, 0) * 0.75 / 1024);
-  console.log('pages', o.pages.length, 'day kB', kb(o.pages), 'lights kB', kb(o.lights));
+  console.log('pages', o.pages.length, 'day kB', kb(o.pages), 'lights kB', kb(o.lights), 'snow kB', kb(o.snow));
 });

@@ -155,22 +155,31 @@ window.nightOf = (day, lights) => {
   g.globalCompositeOperation = 'lighter'; g.drawImage(lights, 0, 0); g.globalCompositeOperation = 'destination-in'; g.drawImage(day, 0, 0);
   return cv;
 };
+// the snow of the winter look: white wherever a surface faces the sky, its strength in alpha
+const SNOW = new THREE.ShaderMaterial({ side: THREE.DoubleSide,
+  vertexShader: 'varying vec3 vN; void main() { vN = mat3(modelMatrix) * normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying vec3 vN; void main() { vec3 n = normalize(gl_FrontFacing ? vN : -vN); float u = smoothstep(0.5, 0.82, n.y); gl_FragColor = vec4(u, u, u, 1.0); }' });
+function snowOf(c) {
+  const g = c.getContext('2d', { willReadFrequently: true }), d = g.getImageData(0, 0, c.width, c.height), q = d.data;
+  for (let k = 0; k < q.length; k += 4) { const u = q[k] * q[k + 3] / 255; q[k] = q[k + 1] = q[k + 2] = 255; q[k + 3] = u > 10 ? u : 0; }
+  g.putImageData(d, 0, 0); return c;
+}
 // atlas pages: PG x PG, every sprite on a 4px grid with a clear gutter, so the game can also use them at half and quarter size
-const PG = 2048, GUT = 12, Q_DAY = 0.82, Q_LIGHTS = 0.62;
+const PG = 2048, GUT = 12, Q_DAY = 0.82, Q_LIGHTS = 0.62, Q_SNOW = 0.5;
 const up4 = v => Math.ceil(v / 4) * 4;
 
 window.bake = async (only) => {
-  const frames = {}, t0 = performance.now(), pages = [], lights = [], sizes = [];
+  const frames = {}, t0 = performance.now(), pages = [], lights = [], snow = [], sizes = [];
   window.PREV = [];
   let page = null, sx = 0, sy = 0, shelf = 0;
   const flush = () => {
     if (!page) return;
     const used = up4(sy + shelf), crop = c => { const o = document.createElement('canvas'); o.width = PG; o.height = used; o.getContext('2d').drawImage(c, 0, 0); return o; };
     const A = crop(page.day), Nt = crop(page.lights);
-    pages.push(A.toDataURL('image/webp', Q_DAY)); lights.push(Nt.toDataURL('image/webp', Q_LIGHTS)); sizes.push([PG, used]);
+    pages.push(A.toDataURL('image/webp', Q_DAY)); lights.push(Nt.toDataURL('image/webp', Q_LIGHTS)); snow.push(crop(page.snow).toDataURL('image/webp', Q_SNOW)); sizes.push([PG, used]);
     window.PREV.push([A, Nt]); page = null;
   };
-  const open = () => { const mk = () => { const c = document.createElement('canvas'); c.width = c.height = PG; return c; }; page = { day: mk(), lights: mk() }; const lg = page.lights.getContext('2d'); lg.fillStyle = '#000'; lg.fillRect(0, 0, PG, PG); sx = sy = shelf = 0; };
+  const open = () => { const mk = () => { const c = document.createElement('canvas'); c.width = c.height = PG; return c; }; page = { day: mk(), lights: mk(), snow: mk() }; const lg = page.lights.getContext('2d'); lg.fillStyle = '#000'; lg.fillRect(0, 0, PG, PG); sx = sy = shelf = 0; };
   const list = only ? RECIPES.filter(r => only.some(o => o.endsWith('*') ? r.key.startsWith(o.slice(0, -1)) : o.startsWith(':') ? r.key.includes(o) : r.key.split(':')[0] === o)) : RECIPES;
   const groups = new Map(); list.forEach(rec => { const k = rec.key.split(':')[0]; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(rec); });
   let seed = 0;
@@ -183,7 +192,9 @@ window.bake = async (only) => {
       const day = grab(), [bx, by, bw0, bh0] = bbox(day), bw = up4(bw0), bh = up4(bh0);
       scene.remove(catcher); hemi.visible = sun.visible = false; renderer.toneMapping = THREE.NoToneMapping;
       await applyLook(root, rec, 'mask'); renderer.render(scene, cam);
-      const mask = grab(); hemi.visible = sun.visible = true; renderer.toneMapping = THREE.NeutralToneMapping;
+      const mask = grab();
+      scene.overrideMaterial = SNOW; renderer.render(scene, cam); const snowd = grab(); scene.overrideMaterial = null;
+      hemi.visible = sun.visible = true; renderer.toneMapping = THREE.NeutralToneMapping;
       const proj = v => { v = v.project(cam); return [+(((v.x + 1) / 2 * W - CX) / SS).toFixed(1), +(((1 - v.y) / 2 * H - CY) / SS).toFixed(1)]; };
       root.updateWorldMatrix(true, true);
       const blink = (root.userData.lights || []).map(o => proj(o.getWorldPosition(new THREE.Vector3())));
@@ -192,7 +203,7 @@ window.bake = async (only) => {
       scene.remove(root);
       root.traverse(o => { if (o.isMesh && o.userData.custom) { o.geometry.dispose(); for (const m of [].concat(o.userData.orig || o.material, o.userData.maskMat || [])) { if (m.map) m.map.dispose(); m.dispose(); } } });
       const dc = cut(day, bx, by, bw, bh);
-      done.push({ dc, nc: lightsOf(cut(mask, bx, by, bw, bh), ++seed), bw, bh, ox: (CX - bx) / SS, oy: (CY - by) / SS, smoke, blink, kind: rec.custom ? (rec.custom[0] === 'gen' ? rec.custom[1].kind : rec.custom[0]) : '' });
+      done.push({ dc, nc: lightsOf(cut(mask, bx, by, bw, bh), ++seed), sc: snowOf(cut(snowd, bx, by, bw, bh)), bw, bh, ox: (CX - bx) / SS, oy: (CY - by) / SS, smoke, blink, kind: rec.custom ? (rec.custom[0] === 'gen' ? rec.custom[1].kind : rec.custom[0]) : '' });
     }
     // tallest first keeps the shelves tight; the frame list stays in recipe order
     const fl = frames[gk] = new Array(done.length);
@@ -201,7 +212,7 @@ window.bake = async (only) => {
       if (!page) open();
       if (sx + d.bw > PG) { sx = 0; sy += shelf + GUT; shelf = 0; }
       if (sy + d.bh > PG) { flush(); open(); }
-      page.day.getContext('2d').drawImage(d.dc, sx, sy); page.lights.getContext('2d').drawImage(d.nc, sx, sy);
+      page.day.getContext('2d').drawImage(d.dc, sx, sy); page.lights.getContext('2d').drawImage(d.nc, sx, sy); page.snow.getContext('2d').drawImage(d.sc, sx, sy);
       // frame: page, x, y, w, h (atlas px) and the tile-centre offset in world px, then smoke and blinking-light spots and the kind of model
       fl[i] = [pages.length, sx, sy, d.bw, d.bh, d.ox, d.oy, d.smoke, d.blink, d.kind];
       sx += d.bw + GUT; shelf = Math.max(shelf, d.bh);
@@ -210,7 +221,7 @@ window.bake = async (only) => {
   }
   flush();
   console.log('baked', list.length, 'sprites in', Math.round(performance.now() - t0), 'ms on', pages.length, 'pages');
-  return { ss: SS, frames, pages, lights, sizes };
+  return { ss: SS, frames, pages, lights, snow, sizes };
 };
 window.READY = true;
 </script></body></html>
