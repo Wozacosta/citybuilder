@@ -75,6 +75,55 @@
     #toast { top: 130px; }
   }
 </style>
+<style>
+  /* ===== watching tools: graph, time-lapse, photo mode, sound, share ===== */
+  #watch { left: 12px; top: 50%; transform: translateY(-50%); padding: 5px; display: flex; flex-direction: column; gap: 2px; }
+  #watch button { padding: 7px 8px; font-size: 16px; line-height: 1.1; }
+  #spark { display: block; height: 12px; margin-top: 2px; cursor: pointer; }
+  #spark svg { display: block; width: 60px; height: 12px; overflow: visible; }
+  #spark polyline { fill: none; stroke: #059669; stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  #graph { left: 64px; top: 50%; transform: translateY(-50%); width: min(400px, calc(100vw - 76px)); padding: 8px 10px 10px; display: none; }
+  #graph.show { display: block; }
+  #graph header { display: flex; align-items: center; gap: 2px; }
+  #graph header button { padding: 5px 9px; font-size: 12.5px; }
+  #graph #gclose { margin-left: auto; font-size: 15px; padding: 3px 9px; }
+  #graph .now { font-size: 11px; color: #6b7280; margin: 2px 4px 0; min-height: 14px; }
+  #graph .plot { position: relative; }
+  #graph svg { width: 100%; height: auto; display: block; touch-action: none; }
+  #graph .gl { stroke: #e5e7eb; stroke-width: 1; }
+  #graph .yl { font-size: 10px; fill: #6b7280; text-anchor: end; font-variant-numeric: tabular-nums; }
+  #graph .xl { font-size: 10px; fill: #6b7280; text-anchor: middle; }
+  #graph .ar { fill: rgba(5, 150, 105, .12); }
+  #graph .ln { fill: none; stroke: #059669; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  #graph .dt { fill: #059669; stroke: #fff; stroke-width: 2; }
+  #graph .cx { stroke: #9ca3af; stroke-width: 1; stroke-dasharray: 3 3; }
+  #graph .hit { fill: transparent; cursor: crosshair; }
+  #graph .tip { position: absolute; display: none; pointer-events: none; background: rgba(17, 24, 39, .92); color: #fff; font-size: 11.5px; padding: 4px 8px; border-radius: 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #graph .empty { margin: 28px 8px; text-align: center; color: #6b7280; font-size: 12.5px; }
+  #lapsebar { top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 8px 8px 16px; display: none; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; }
+  #lapsebar b { font-size: 22px; min-width: 54px; }
+  #lapsebar .lp { display: flex; flex-direction: column; gap: 5px; min-width: 150px; font-size: 12px; color: #4b5563; }
+  #lapsebar .track { height: 4px; border-radius: 2px; background: #e5e7eb; overflow: hidden; }
+  #lapseprog { display: block; height: 100%; width: 0; background: #059669; }
+  #photobar { bottom: 16px; left: 50%; transform: translateX(-50%); padding: 6px; display: none; gap: 4px; }
+  body.lapse .panel:not(#lapsebar):not(#toast), body.photo .panel:not(#photobar):not(#toast) { display: none !important; }
+  body.lapse #lapsebar, body.photo #photobar { display: flex; }
+  canvas#tiltfx { pointer-events: none; display: none; }
+  body.photo.tilt canvas#tiltfx { display: block; }
+  body.photo.tilt canvas { filter: saturate(1.3) contrast(1.04); }
+  #shutter { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  #shutter.go { animation: shutter .45s ease-out; }
+  @keyframes shutter { 0% { opacity: .75; } 100% { opacity: 0; } }
+  @media (min-width: 761px) and (max-width: 1320px) { #stats { top: 66px; } #news { top: 120px; } }   /* below the controls bar, not under it */
+  @media (max-width: 760px) {
+    #controls { left: 12px; max-width: calc(100vw - 24px); overflow-x: auto; scrollbar-width: none; }
+    body.graphopen #watch { display: none; }
+    #watch { top: auto; bottom: 150px; transform: none; }
+    #watch button { padding: 6px 6px; font-size: 15px; }
+    #graph { left: 12px; right: 12px; width: auto; top: auto; bottom: 96px; transform: none; }
+    #lapsebar { top: 12px; }
+  }
+</style>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -118,6 +167,31 @@
 <div id="links" class="panel">
   <a href="https://github.com/Wozacosta/citybuilder" target="_blank" rel="noopener">GitHub</a>
   <a href="https://woza.ink" target="_blank" rel="noopener">woza.ink</a>
+</div>
+
+<div id="watch" class="panel">
+  <button id="wgraph" title="Population, jobs and funds over time">📈</button>
+  <button id="wlapse" title="Time-lapse: replay the city's growth (L)">⏪</button>
+  <button id="wphoto" title="Photo mode: hide the panels, save a picture (P)">📷</button>
+  <button id="sound" title="Ambient sound on / off">🔇</button>
+  <button id="wshare" title="Share: copy a link that starts a city on this same land and street plan">🔗</button>
+</div>
+<div id="graph" class="panel">
+  <header><button data-g="0">Population</button><button data-g="1">Jobs</button><button data-g="2">Funds</button><button id="gclose" title="Close (Esc)">✕</button></header>
+  <div class="plot"></div>
+  <div class="now"></div>
+</div>
+<div id="lapsebar" class="panel">
+  <span>⏪</span><b id="lapseyear">Y1</b>
+  <div class="lp"><span id="lapsepop"></span><div class="track"><span id="lapseprog"></span></div></div>
+  <button id="lapsestop" title="Back to today (Esc)">■ Stop</button>
+</div>
+<canvas id="tiltfx"></canvas>
+<div id="shutter"></div>
+<div id="photobar" class="panel">
+  <button id="psave" title="Save the view as a PNG (Enter)">⬇ Save PNG</button>
+  <button id="ptilt" title="Tilt-shift: blur the top and bottom like a miniature">Tilt-shift</button>
+  <button id="pexit" title="Leave photo mode (P or Esc)">✕</button>
 </div>
 
 <script id="baked">
@@ -234,6 +308,7 @@ function newCity(seed) {
     grid.push({ t, l: 0, v: Math.floor(r() * 720), w, h });
   }
   S = { grid, money: 3000, tick: 0, speed: 1, tod: 'auto', rank: 0, effects: [], news: [], stations: [], nextEvent: 14, tram: 0, subway: 0, mono: 0, airport: null, hq: 0, listed: 0, monu: 0, stad: 0, tow: 0, cbd: [], gond: [], funi: [] };
+  S.seed = seed;
 }
 
 function save() { if (noSave) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
@@ -451,6 +526,7 @@ function tick() {
   RANKS.forEach(([p], k) => { if (stats.pop >= p) rank = k; });
   if (rank > (S.rank || 0)) { S.rank = rank; toast(`Your settlement is now a ${RANKS[rank][1]}!`, 4500); fireworkShow(6); }
   refresh();
+  recordMonth();
   if (S.tick % 5 === 0) save();
 }
 
@@ -4011,6 +4087,493 @@ TOOLS.forEach((t, i) => {
 });
 
 // =====================================================================
+//  ===== watching tools: history graph, time-lapse, photo mode, seeds, sound, offline =====
+// =====================================================================
+const fmtN = n => { const a = Math.abs(n); return a >= 1e6 ? (n / 1e6).toFixed(a >= 1e7 ? 0 : 1) + 'M' : a >= 1e4 ? Math.round(n / 1e3) + 'k' : a >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n)); };
+const dateOf = t => MONTHS[((t % 12) + 12) % 12] + ' Y' + (1 + Math.floor(t / 12));
+
+// ---- population history: one sample a month, the distant past thinned out ----
+const HIST_MAX = 360, HIST_KEEP = 120;
+function recordMonth() {   // tick() calls this once a month
+  if (graphSyn) { S.hist = []; graphSyn = false; }   // the demo's reconstructed curve gives way to real months
+  const h = S.hist || (S.hist = []);
+  h.push([S.tick, stats.pop, stats.cj + stats.ij, Math.round(S.money)]);
+  if (h.length > HIST_MAX) S.hist = h.slice(0, -HIST_KEEP).filter((_, k) => k % 2 === 0).concat(h.slice(-HIST_KEEP));
+  lapseMonth();
+  drawSpark(); if (graphKey >= 0) drawGraph();
+}
+const spark = document.createElement('span');
+spark.id = 'spark'; spark.title = 'Population over time: click for the graph'; spark.onclick = () => openGraph(0);
+$('pop').parentNode.appendChild(spark);
+function drawSpark() {
+  const h = (S.hist || []).slice(-72);
+  if (h.length < 3) { spark.innerHTML = ''; return; }
+  let lo = Infinity, hi = -Infinity; for (const e of h) { lo = Math.min(lo, e[1]); hi = Math.max(hi, e[1]); }
+  const pts = h.map((e, k) => (k / (h.length - 1) * 58 + 1).toFixed(1) + ',' + (13 - (e[1] - lo) / Math.max(1, hi - lo) * 11).toFixed(1)).join(' ');
+  spark.innerHTML = `<svg viewBox="0 0 60 14" preserveAspectRatio="none"><polyline points="${pts}"/></svg>`;
+}
+
+// ---- the graph panel ----
+let graphKey = -1, graphSyn = false;
+const GRAPHS = [['Population', 1, n => n.toLocaleString() + ' people'], ['Jobs', 2, n => n.toLocaleString() + ' jobs'], ['Funds', 3, n => '$' + n.toLocaleString()]];
+function openGraph(k) {
+  if (graphKey === k) return closeGraph();
+  graphKey = k;
+  if (!(S.hist || []).length && noSave) { S.hist = synthHistory(); graphSyn = true; }
+  $('graph').classList.add('show'); document.body.classList.add('graphopen'); drawGraph();
+}
+function closeGraph() { graphKey = -1; $('graph').classList.remove('show'); document.body.classList.remove('graphopen'); }
+function niceStep(range, n) { const raw = range / n, p = Math.pow(10, Math.floor(Math.log10(raw || 1))), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; }
+function drawGraph() {
+  const [, col, fmt] = GRAPHS[graphKey], el = $('graph');
+  el.querySelectorAll('[data-g]').forEach(b => b.classList.toggle('on', +b.dataset.g === graphKey));
+  const pts = (S.hist || []).filter(e => e[col] != null), box = el.querySelector('.plot');
+  if (pts.length < 2) { box.innerHTML = '<p class="empty">The graph fills in as the months go by.</p>'; el.querySelector('.now').textContent = ''; return; }
+  const VW = 360, VH = 180, L = 40, R = 10, T = 10, B = 22, w = VW - L - R, h = VH - T - B;
+  const t0 = pts[0][0], t1 = Math.max(t0 + 1, pts[pts.length - 1][0]);
+  let lo = 0, hi = 1; for (const e of pts) { lo = Math.min(lo, e[col]); hi = Math.max(hi, e[col]); }
+  const step = niceStep(hi - lo, 4); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const X = t => L + (t - t0) / (t1 - t0) * w, Y = v => T + h - (v - lo) / (hi - lo) * h;
+  let s = '';
+  for (let v = lo; v <= hi + step / 2; v += step) s += `<line class="gl" x1="${L}" x2="${VW - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="yl" x="${L - 6}" y="${Y(v) + 3.5}">${col === 3 ? '$' : ''}${fmtN(v)}</text>`;
+  const yrs = (t1 - t0) / 12, ys = Math.max(1, niceStep(yrs, 5));
+  for (let y = Math.ceil(t0 / 12 / ys) * ys; y * 12 <= t1; y += ys) s += `<text class="xl" x="${X(y * 12)}" y="${VH - 6}">Y${y + 1}</text>`;
+  const line = pts.map(e => X(e[0]).toFixed(1) + ',' + Y(e[col]).toFixed(1)).join(' L');
+  s += `<path class="ar" d="M${X(pts[0][0]).toFixed(1)},${Y(Math.max(lo, 0))} L${line} L${X(pts[pts.length - 1][0]).toFixed(1)},${Y(Math.max(lo, 0))} Z"/><path class="ln" d="M${line}"/>`;
+  const last = pts[pts.length - 1];
+  s += `<circle class="dt" cx="${X(last[0])}" cy="${Y(last[col])}" r="3.5"/><g class="hv" style="display:none"><line class="cx" y1="${T}" y2="${T + h}"/><circle class="dt" r="4"/></g><rect class="hit" x="${L}" y="0" width="${w}" height="${VH}"/>`;
+  box.innerHTML = `<svg viewBox="0 0 ${VW} ${VH}">${s}</svg><div class="tip"></div>`;
+  el.querySelector('.now').textContent = (graphSyn ? 'Demo city: growth reconstructed · ' : '') + 'Now ' + fmt(last[col]);
+  const svg = box.querySelector('svg'), hv = svg.querySelector('.hv'), tip = box.querySelector('.tip');
+  const hover = e => {
+    const r = svg.getBoundingClientRect(), t = t0 + ((e.clientX - r.left) / r.width * VW - L) / w * (t1 - t0);
+    let best = pts[0]; for (const p of pts) if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+    const x = X(best[0]), y = Y(best[col]);
+    hv.style.display = ''; hv.querySelector('line').setAttribute('x1', x); hv.querySelector('line').setAttribute('x2', x);
+    hv.querySelector('circle').setAttribute('cx', x); hv.querySelector('circle').setAttribute('cy', y);
+    tip.textContent = dateOf(best[0]) + ' · ' + fmt(best[col]); tip.style.display = 'block';
+    tip.style.left = clamp(x / VW * r.width - tip.offsetWidth / 2, 0, r.width - tip.offsetWidth) + 'px'; tip.style.top = Math.max(0, y / VH * r.height - 34) + 'px';
+  };
+  svg.addEventListener('pointermove', hover); svg.addEventListener('pointerdown', hover);
+  svg.addEventListener('pointerleave', () => { hv.style.display = 'none'; tip.style.display = 'none'; });
+}
+
+// ---- seeds: the same seed always gives the same land and street plan ----
+function takeSeed() {   // ?seed=1234 (or any word) once, then it leaves the address bar so a reload keeps the city
+  const m = /[?&]seed=([^&#]*)/.exec(location.search); if (!m) return null;
+  const s = decodeURIComponent(m[1]).trim(); if (!s) return null;
+  const n = /^\d+$/.test(s) ? +s % 2147483647 : [...s].reduce((a, ch) => Math.imul(a ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261) & 0xffffff;
+  try { history.replaceState(null, '', location.pathname + location.search.replace(/([?&])seed=[^&#]*&?/, '$1').replace(/[?&]$/, '') + location.hash); } catch (e) {}
+  return n;
+}
+function shareCity() {
+  if (S.seed == null) { toast('This city has no seed: start a New city to get one you can share'); return; }
+  const url = location.href.split(/[?#]/)[0] + '?seed=' + S.seed, msg = `Link copied (seed ${S.seed}): it opens a new city on this same land and street plan`;
+  const fallback = () => {
+    const ta = document.createElement('textarea'); ta.value = url; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove();
+    toast(ok ? msg : 'Share this link: ' + url, ok ? 4000 : 9000);
+  };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(url).then(() => toast(msg, 4000), fallback); else fallback();
+}
+
+// ---- time-lapse: the grid every few months as compact diffs, replayed from bare land to today ----
+// a tile's look in one int: type char, level, variant, run-down, tunnel
+const LAPSE_KEY = SAVE_KEY + '-lapse', LAPSE_EVERY = 3, LAPSE_CAP = 600000;
+const tcode = c => (c.t.charCodeAt(0) & 127) << 16 | ((c.l | 0) & 15) << 12 | ((c.v | 0) & 1023) << 2 | (c.d ? 2 : 0) | (c.tn ? 1 : 0);
+const codeT = k => String.fromCharCode(k >> 16), codeL = k => k >> 12 & 15;
+function untcode(c, k) { c.t = codeT(k); c.l = k >> 12 & 15; c.v = k >> 2 & 1023; c.d = k >> 1 & 1; c.tn = k & 1; c.sc = 0; }
+function snapGrid(g = S.grid) { const a = new Int32Array(M); for (let i = 0; i < M; i++) a[i] = tcode(g[i]); return a; }
+const lapseFlags = () => (S.tram ? 1 : 0) | (S.subway ? 2 : 0) | (S.mono ? 4 : 0);
+function rle(a) { const o = []; for (let i = 0; i < a.length;) { let j = i + 1; while (j < a.length && a[j] === a[i]) j++; o.push(j - i > 1 ? a[i].toString(36) + '*' + (j - i).toString(36) : a[i].toString(36)); i = j; } return o.join(','); }
+function unrle(s) { const o = []; for (const p of s.split(',')) { const [v, n] = p.split('*'); const k = parseInt(v, 36); for (let r = n ? parseInt(n, 36) : 1; r > 0; r--) o.push(k); } return Int32Array.from(o); }
+function parseParts(s) { const o = []; if (s) for (const p of s.split(',')) { const d = p.indexOf('.'); o.push(parseInt(p.slice(0, d), 36), parseInt(p.slice(d + 1), 36)); } return o; }
+const joinParts = e => { const o = []; for (let k = 0; k < e.length; k += 2) o.push(e[k].toString(36) + '.' + e[k + 1].toString(36)); return o.join(','); };
+let lapse = null, replay = null;
+function lapseInit(fresh) {   // start() calls this; on a new city that is before the planners lay out the streets
+  lapse = null; if (noSave) return;
+  if (!fresh) {
+    try {
+      const o = JSON.parse(localStorage.getItem(LAPSE_KEY)), base = o && o.id === S.lapseId && unrle(o.base);
+      if (base && base.length === M) {
+        lapse = { id: o.id, empty: !!o.empty, base, baseStr: o.base, frames: o.frames, last: base.slice() };
+        for (const f of lapse.frames) { const e = parseParts(f[3]); for (let k = 0; k < e.length; k += 2) lapse.last[e[k]] = e[k + 1]; }
+        return;
+      }
+    } catch (e) {}
+  }
+  S.lapseId = Date.now().toString(36) + (Math.random() * 1e6 | 0).toString(36);
+  const base = snapGrid();
+  lapse = { id: S.lapseId, empty: !!fresh, base, baseStr: rle(base), frames: [], last: base.slice() };
+}
+function lapseMonth() {
+  if (!lapse || noSave || (S.tick % LAPSE_EVERY && lapse.frames.length)) return;
+  const cur = snapGrid(), e = [];
+  for (let i = 0; i < M; i++) if (cur[i] !== lapse.last[i]) e.push(i, cur[i]);
+  lapse.last = cur;
+  if (!e.length) return;
+  lapse.frames.push([S.tick, stats.pop, lapseFlags(), joinParts(e)]);
+  lapseTrim(LAPSE_CAP); lapseSave();
+}
+function lapseTrim(cap) {   // over budget: merge older frames pairwise, and at last fold the oldest into the base
+  const size = () => lapse.baseStr.length + lapse.frames.reduce((s, f) => s + f[3].length + 24, 0);
+  while (size() > cap && lapse.frames.length > 1) {
+    const F = lapse.frames;
+    if (F.length > 24) {
+      const half = F.length >> 1, out = [];
+      for (let k = 0; k < half; k += 2) {
+        if (k + 1 >= half) { out.push(F[k]); break; }
+        const m = new Map(), a = parseParts(F[k][3]), b = parseParts(F[k + 1][3]);
+        for (let j = 0; j < a.length; j += 2) m.set(a[j], a[j + 1]);
+        for (let j = 0; j < b.length; j += 2) m.set(b[j], b[j + 1]);
+        out.push([F[k + 1][0], F[k + 1][1], F[k + 1][2], joinParts([...m].flat())]);
+      }
+      lapse.frames = out.concat(F.slice(half));
+    } else {
+      const e = parseParts(F.shift()[3]); for (let k = 0; k < e.length; k += 2) lapse.base[e[k]] = e[k + 1];
+      lapse.baseStr = rle(lapse.base); lapse.empty = false;
+    }
+  }
+}
+function lapseSave() {
+  if (!lapse || noSave) return;
+  for (let tries = 0; tries < 3; tries++) {
+    try { localStorage.setItem(LAPSE_KEY, JSON.stringify({ id: lapse.id, empty: lapse.empty, base: lapse.baseStr, frames: lapse.frames })); return; }
+    catch (e) { lapseTrim(LAPSE_CAP >> (tries + 1)); }   // the city's own save comes first
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && !replay) lapseSave(); });
+function bareLand(ref) {   // the land before anyone built on it: the seed's own terrain, or a guess from the current one
+  let g = null;
+  if (S.seed != null) {
+    const keep = S; try { newCity(S.seed); g = S.grid; } catch (e) { g = null; } S = keep;
+    if (g && g.some((c, i) => c.h !== S.grid[i].h || !!c.w !== !!S.grid[i].w)) g = null;
+  }
+  const a = new Int32Array(M);
+  for (let i = 0; i < M; i++) {
+    const c = S.grid[i];
+    a[i] = g ? tcode(g[i]) : tcode({ t: c.w ? 'w' : c.h >= 5 || codeT(ref[i]) === 't' ? 't' : 'g', l: 0, v: ref[i] >> 2 & 1023 });
+  }
+  return a;
+}
+function popOf(a) { let p = 0, j = 0; for (let i = 0; i < M; i++) { const t = codeT(a[i]), l = codeL(a[i]), f = a[i] & 2 ? 0.5 : 1; if (t === 'R') p += POP[l] * f; else if (t === 'H') p += HPOP[l] * f; else if (t === 'C') j += CJOBS[l] * f; else if (t === 'I') j += IJOBS[l] * f; } return [Math.round(p), Math.round(j)]; }
+function synthGrowth(from, goal, t0, t1, nF = 64) {   // a plausible order of growth: streets spread out from downtown, lots fill in, buildings rise
+  const r = rng((S.seed || 7) + 13), ev = [];
+  let cx = 0, cy = 0, cw = 0;
+  for (let i = 0; i < M; i++) { const t = codeT(goal[i]), l = codeL(goal[i]); if (t === 'C' && l) { const w = l * l; cx += (i % N) * w; cy += (i / N | 0) * w; cw += w; } }
+  if (!cw) for (let i = 0; i < M; i++) if (goal[i] !== from[i]) { cx += i % N; cy += i / N | 0; cw++; }
+  if (!cw) return [];
+  cx /= cw; cy /= cw;
+  const dist = new Float32Array(M).fill(-1), q = [];   // roads: by distance along the network from the street nearest downtown
+  let start = -1, sd = 1e9;
+  for (let i = 0; i < M; i++) if (codeT(goal[i]) === 'r' && from[i] !== goal[i]) { const d = Math.hypot(i % N - cx, (i / N | 0) - cy); if (d < sd) { sd = d; start = i; } }
+  if (start >= 0) { dist[start] = 0; q.push(start); }
+  for (let h = 0; h < q.length; h++) { const i = q[h], x = i % N, y = (i - x) / N; for (const [dx, dy] of DIRS) { const j = idx(x + dx, y + dy); if (inb(x + dx, y + dy) && dist[j] < 0 && codeT(goal[j]) === 'r') { dist[j] = dist[i] + 1; q.push(j); } } }
+  let md = 1, me = 1; for (let i = 0; i < M; i++) { md = Math.max(md, dist[i]); me = Math.max(me, Math.hypot(i % N - cx, (i / N | 0) - cy)); }
+  const late = { A: 0.6, Q: 0.72, G: 0.55, F: 0.6, S: 0.5, V: 0.55, K: 0.45, M: 0.3 };
+  for (let i = 0; i < M; i++) {
+    const g = goal[i]; if (g === from[i]) continue;
+    const t = codeT(g), l = codeL(g), d = Math.hypot(i % N - cx, (i / N | 0) - cy) / me;
+    if (t === 'r') ev.push([dist[i] >= 0 ? 0.42 * dist[i] / md : 0.1 + 0.3 * d, i, g]);
+    else if (ZONE[t]) {
+      const a = Math.min(0.5, 0.04 + d * 0.42 + r() * 0.06);
+      if (!l) { ev.push([a, i, g]); continue; }
+      ev.push([a, i, g & ~(15 << 12) & ~2]);
+      let tk = a; for (let k = 1; k <= l; k++) { tk = Math.min(0.999, tk + (1 - a) / (l + 0.8) * (0.5 + r() * 0.8)); ev.push([tk, i, k === l ? g : (g & ~(15 << 12) & ~2) | k << 12]); }
+    } else ev.push([late[t] != null ? late[t] + r() * 0.3 : Math.min(0.95, 0.06 + d * 0.5 + r() * 0.25), i, g]);
+  }
+  ev.sort((a, b) => a[0] - b[0]);
+  const cur = from.slice(), frames = [];
+  for (let f = 0, k = 0; f < nF; f++) {
+    const e = [], lim = (f + 1) / nF;
+    while (k < ev.length && (ev[k][0] < lim || f === nF - 1)) { e.push(ev[k][1], ev[k][2]); cur[ev[k][1]] = ev[k][2]; k++; }
+    if (!e.length) continue;
+    const [pop, jobs] = popOf(cur), tk = Math.round(t0 + (t1 - t0) * lim);
+    frames.push({ tick: tk, pop, jobs, flags: (pop >= 120 ? 1 : 0) | (pop >= 1200 ? 2 : 0) | (pop >= 4000 ? 4 : 0), ents: e });
+  }
+  return frames;
+}
+function synthHistory() {   // a city that grew instantly (?demo): the graph follows the reconstructed growth
+  const live = snapGrid(), span = S.tick >= 24 ? S.tick : 360;
+  return synthGrowth(bareLand(live), live, 0, span, 120).map(f => [f.tick, f.pop, f.jobs, null]);
+}
+function lapseStory() {   // the whole story, from bare land to this moment: { base, frames: [{ tick, pop, flags, ents: [i, code, ...] }] }
+  const live = snapGrid();
+  let base, frames = [];
+  if (lapse) {
+    base = lapse.base;
+    frames = lapse.frames.map(f => ({ tick: f[0], pop: f[1], flags: f[2], ents: parseParts(f[3]) }));
+    const e = []; for (let i = 0; i < M; i++) if (live[i] !== lapse.last[i]) e.push(i, live[i]);
+    if (e.length) frames.push({ tick: S.tick, pop: stats.pop, flags: lapseFlags(), ents: e });
+    if (!lapse.empty) { const b = bareLand(base), t1 = frames.length ? frames[0].tick : S.tick; frames = synthGrowth(b, base, 0, Math.max(t1 - 1, 12), 40).concat(frames); base = b; }
+  } else { base = bareLand(live); frames = synthGrowth(base, live, 0, S.tick >= 24 ? S.tick : 360); }
+  const out = [];   // a big leap (the planners' whole street plan) plays out over several steps, streets first, from the middle outwards
+  for (const f of frames) {
+    if (f.ents.length <= 700) { out.push(f); continue; }
+    let cx = 0, cy = 0; const n = f.ents.length / 2, list = [];
+    for (let k = 0; k < f.ents.length; k += 2) { cx += f.ents[k] % N; cy += f.ents[k] / N | 0; }
+    cx /= n; cy /= n;
+    for (let k = 0; k < f.ents.length; k += 2) { const i = f.ents[k]; list.push([(codeT(f.ents[k + 1]) === 'r' ? 0 : 1000) + Math.hypot(i % N - cx, (i / N | 0) - cy), i, f.ents[k + 1]]); }
+    list.sort((a, b) => a[0] - b[0]);
+    const parts = Math.ceil(list.length / 500);
+    for (let p = 0; p < parts; p++) out.push({ tick: f.tick, pop: f.pop, flags: f.flags, ents: list.slice(p * 500, (p + 1) * 500).flatMap(e => [e[1], e[2]]) });
+  }
+  return { base, frames: out };
+}
+function startLapse() {
+  if (replay) return stopLapse();
+  if (photo) setPhoto(false);
+  closeGraph();
+  const story = lapseStory(), n = story.frames.length;
+  if (!n) { toast('Nothing to replay yet: let the city grow a little'); return; }
+  const live = S, grid = live.grid.map(c => ({ ...c }));
+  for (let i = 0; i < M; i++) untcode(grid[i], story.base[i]);
+  replay = {
+    live, story, k: 0, t0: 0, dur: clamp(n * 260, 9000, 18000), maps: 0, end: 0,
+    keep: { noSave, tool, xray, cam: { x: cam.x, y: cam.y }, zoom, fires: [...fires], twister, raid, cars, trams, monos, flight: { ...flight } },
+  };
+  S = { ...live, grid, speed: 0, tick: n ? Math.max(0, story.frames[0].tick - 1) : 0, tram: 0, subway: 0, mono: 0, stations: [], gond: [], funi: [], airport: null, effects: [], news: [] };
+  noSave = true; fires.clear(); twister = null; raid = []; cars = []; trams = []; monos = []; flight.ph = 'wait'; flight.t = 1e9; xray = false;
+  setTool('pan'); centerCamera();
+  document.body.classList.add('lapse');
+  lapseMaps(); requestAnimationFrame(lapseStep);
+}
+function lapseMaps() {   // the city's transport and maps as they stood at this point of the replay
+  const L = replay.live, g = S.grid, f = replay.story.frames[Math.max(0, replay.k - 1)], fl = replay.k ? f.flags : 0;
+  S.tram = fl & 1; S.subway = fl & 2 ? 1 : 0; S.mono = fl & 4 ? 1 : 0;
+  S.gond = (L.gond || []).filter(p => p.every(i => g[i].t === 'G'));
+  S.funi = (L.funi || []).filter(p => p.every(i => g[i].t === 'F'));
+  S.airport = L.airport && g[idx(L.airport.x, L.airport.y)].t === 'A' ? L.airport : null;
+  S.stations = S.subway ? (L.stations || []).filter(i => g[i].t === L.grid[i].t && g[i].l >= 2) : [];
+  computeMaps(); computeStats(); sceneCheck = true;
+  const pop = replay.k ? f.pop : 0;
+  $('lapseyear').textContent = 'Y' + (1 + Math.floor(S.tick / 12));
+  $('lapsepop').textContent = pop.toLocaleString() + (pop === 1 ? ' resident' : ' residents');
+  $('lapseprog').style.width = (replay.k / replay.story.frames.length * 100).toFixed(1) + '%';
+}
+function lapseStep(t) {
+  if (!replay) return;
+  try {
+    if (!replay.t0) replay.t0 = t;
+    const F = replay.story.frames, want = Math.min(F.length, Math.ceil((t - replay.t0) / replay.dur * F.length));
+    let moved = false;
+    while (replay.k < want) { const e = F[replay.k].ents; for (let k = 0; k < e.length; k += 2) untcode(S.grid[e[k]], e[k + 1]); S.tick = F[replay.k].tick; replay.k++; moved = true; }
+    if (moved && (t - replay.maps > 110 || replay.k === F.length)) { replay.maps = t; lapseMaps(); }
+    if (replay.k === F.length) { if (!replay.end) replay.end = t; else if (t - replay.end > 1800) { stopLapse(); return; } }
+  } catch (e) { console.error(e); stopLapse(); return; }
+  requestAnimationFrame(lapseStep);
+}
+function stopLapse() {
+  if (!replay) return;
+  const k = replay.keep;
+  S = replay.live; replay = null;
+  noSave = k.noSave; xray = k.xray; twister = k.twister; raid = k.raid; cars = k.cars; trams = k.trams; monos = k.monos; Object.assign(flight, k.flight);
+  fires.clear(); for (const [i, f] of k.fires) fires.set(i, f);
+  cam.x = k.cam.x; cam.y = k.cam.y; zoom = k.zoom;
+  document.body.classList.remove('lapse');
+  computeMaps(); computeStats(); refresh(); setTool(k.tool); sceneCheck = true;
+}
+
+// ---- photo mode: no UI, optional tilt-shift, save the view as a PNG ----
+let photo = false, tilt = true, photoTool = 'road';
+let CTX_FILTER = (() => {   // some engines accept ctx.filter but draw nothing different: test that a blur really spreads
+  try { const c = document.createElement('canvas'); c.width = c.height = 9; const g = c.getContext('2d'); g.filter = 'blur(2px)'; g.fillRect(4, 4, 1, 1); return g.getImageData(2, 4, 1, 1).data[3] > 0; } catch (e) { return false; }
+})();
+function setPhoto(on) {
+  if (on === photo) return;
+  if (on && replay) stopLapse();
+  photo = on;
+  if (on) { closeGraph(); photoTool = tool; setTool('pan'); hover = null; } else setTool(photoTool);
+  document.body.classList.toggle('photo', on); document.body.classList.toggle('tilt', on && tilt);
+  $('ptilt').classList.toggle('on', tilt);
+  if (on && tilt && !tiltRaf) tiltLoop();
+}
+let tiltRaf = 0;
+const tiltA = document.createElement('canvas'), tiltB = document.createElement('canvas');
+function tiltLoop() {   // live preview: a blurred copy of the view, faded in towards the top and bottom, laid over it
+  if (!photo || !tilt) { tiltRaf = 0; return; }
+  const f = CTX_FILTER ? 4 : 2, cv = $('tiltfx'), w = Math.max(8, Math.round(canvas.width / f)), h = Math.max(8, Math.round(canvas.height / f));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; tiltA.width = w >> 1; tiltA.height = h >> 1; tiltB.width = w >> 2; tiltB.height = h >> 2; }
+  const a = tiltA.getContext('2d'), g = cv.getContext('2d');
+  a.imageSmoothingQuality = 'high'; a.globalCompositeOperation = 'copy'; a.drawImage(canvas, 0, 0, tiltA.width, tiltA.height);
+  g.globalCompositeOperation = 'copy'; g.imageSmoothingQuality = 'high';
+  if (CTX_FILTER) { g.filter = `blur(${(h / 300).toFixed(2)}px)`; g.drawImage(tiltA, 0, 0, w, h); g.filter = 'none'; }
+  else {   // no canvas filter (Safari): down to an eighth and back up in steps, each one smoothed
+    const b = tiltB.getContext('2d'); b.globalCompositeOperation = 'copy'; b.imageSmoothingQuality = 'high';
+    b.drawImage(tiltA, 0, 0, tiltB.width, tiltB.height); a.drawImage(tiltB, 0, 0, tiltA.width, tiltA.height); g.drawImage(tiltA, 0, 0, w, h);
+  }
+  g.globalCompositeOperation = 'destination-in';
+  const gr = g.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, '#000'); gr.addColorStop(0.36, 'rgba(0,0,0,0)'); gr.addColorStop(0.62, 'rgba(0,0,0,0)'); gr.addColorStop(1, '#000');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';
+  tiltRaf = requestAnimationFrame(tiltLoop);
+}
+function blurred(src, w, h, rad) {   // a blurred copy: the canvas filter where there is one, else down- and up-scaling
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
+  if (CTX_FILTER) { g.filter = `blur(${rad}px)`; g.drawImage(src, 0, 0); g.filter = 'none'; return c; }
+  let cur = src, cw = w, chh = h;
+  while (cw > w / (rad * 0.9) && cw > 8) {
+    const nw = Math.max(1, Math.round(cw / 2)), nh = Math.max(1, Math.round(chh / 2)), s = document.createElement('canvas'); s.width = nw; s.height = nh;
+    const sg = s.getContext('2d'); sg.imageSmoothingQuality = 'high'; sg.drawImage(cur, 0, 0, nw, nh); cur = s; cw = nw; chh = nh;
+  }
+  g.imageSmoothingQuality = 'high'; g.drawImage(cur, 0, 0, w, h); return c;
+}
+function photoCanvas() {
+  const w = canvas.width, h = canvas.height, out = document.createElement('canvas'); out.width = w; out.height = h;
+  const g = out.getContext('2d'), hv = hover; hover = null; draw(0); hover = hv;
+  if (!tilt) { g.drawImage(canvas, 0, 0); return out; }
+  if (CTX_FILTER) { g.filter = 'saturate(1.3) contrast(1.04)'; g.drawImage(canvas, 0, 0); g.filter = 'none'; }
+  else {
+    g.drawImage(canvas, 0, 0);
+    const im = g.getImageData(0, 0, w, h), d = im.data;
+    for (let k = 0; k < d.length; k += 4) { const y = d[k] * 0.299 + d[k + 1] * 0.587 + d[k + 2] * 0.114; d[k] = y + (d[k] - y) * 1.3; d[k + 1] = y + (d[k + 1] - y) * 1.3; d[k + 2] = y + (d[k + 2] - y) * 1.3; }
+    g.putImageData(im, 0, 0);
+  }
+  const b = blurred(out, w, h, Math.max(3, h / 160)), bg = b.getContext('2d');   // blur fades in towards the top and bottom edges
+  bg.globalCompositeOperation = 'destination-in';
+  const gr = bg.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, '#000'); gr.addColorStop(0.36, 'rgba(0,0,0,0)'); gr.addColorStop(0.62, 'rgba(0,0,0,0)'); gr.addColorStop(1, '#000');
+  bg.fillStyle = gr; bg.fillRect(0, 0, w, h);
+  g.drawImage(b, 0, 0);
+  return out;
+}
+function savePhoto() {
+  const fx = $('shutter'); fx.classList.remove('go'); void fx.offsetWidth; fx.classList.add('go');
+  const name = 'city' + (S.seed != null ? '-' + S.seed : '') + '-y' + (1 + Math.floor(S.tick / 12)) + '.png';
+  photoCanvas().toBlob(b => {
+    if (!b) { toast('Could not save the picture'); return; }
+    const url = URL.createObjectURL(b), a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('📷 Saved ' + name, 2200);
+  }, 'image/png');
+}
+
+// ---- sound: a soft synthesized soundscape (off by default) ----
+const SOUND_KEY = 'citybuilder-sound';
+let soundOn = (() => { try { return localStorage.getItem(SOUND_KEY) === '1'; } catch (e) { return false; } })();
+let AC = null, SND = null, sndTimer = 0, lastFlash = 0;
+function soundBuild() {
+  const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return false;
+  AC = new Ctx();
+  const master = AC.createGain(), comp = AC.createDynamicsCompressor(); master.gain.value = 0; master.connect(comp); comp.connect(AC.destination);
+  const buf = (sec, brown) => {
+    const b = AC.createBuffer(1, AC.sampleRate * sec | 0, AC.sampleRate), d = b.getChannelData(0); let last = 0;
+    for (let k = 0; k < d.length; k++) { const w = Math.random() * 2 - 1; if (brown) { last = (last + 0.02 * w) / 1.02; d[k] = last * 3.5; } else d[k] = w; }
+    return b;
+  };
+  const white = buf(2, false), brown = buf(4, true);
+  const bed = (b, type, freq, q, amp) => {   // a looping noise bed: source -> filter -> (swell) -> level -> master
+    const s = AC.createBufferSource(); s.buffer = b; s.loop = true; s.loopStart = Math.random();
+    const f = AC.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const sw = AC.createGain(), g = AC.createGain(); g.gain.value = 0; sw.gain.value = 1;
+    s.connect(f); f.connect(sw); sw.connect(g); g.connect(master); s.start();
+    for (const [hz, depth] of amp || []) { const o = AC.createOscillator(), og = AC.createGain(); o.frequency.value = hz; og.gain.value = depth; o.connect(og); og.connect(sw.gain); o.start(); sw.gain.value = 1 - depth; }
+    return { g, f };
+  };
+  const cr = AC.createOscillator(), crg = AC.createGain(), crl = AC.createOscillator(), crd = AC.createGain(), cricket = AC.createGain();   // crickets: a high tone pulsing
+  cr.frequency.value = 4400; crl.type = 'square'; crl.frequency.value = 24; crd.gain.value = 0.5; crg.gain.value = 0.5; cricket.gain.value = 0;
+  crl.connect(crd); crd.connect(crg.gain); cr.connect(crg); crg.connect(cricket); cricket.connect(master); cr.start(); crl.start();
+  const fx = AC.createGain(); fx.connect(master);
+  SND = {
+    master, white, brown, fx, cricket: { g: cricket },
+    traffic: bed(brown, 'lowpass', 420, 0.5, [[0.07, 0.25]]),
+    waves: bed(brown, 'lowpass', 900, 0.4, [[0.11, 0.6]]),
+    wind: bed(brown, 'bandpass', 380, 0.6, [[0.05, 0.4]]),
+    rain: bed(white, 'highpass', 1400, 0.3),
+    crowd: bed(white, 'bandpass', 1100, 0.9, [[0.31, 0.35], [0.73, 0.25]]),
+  };
+  return true;
+}
+function snd(type, freq, at, len, vol, glide) {   // a short enveloped tone into the effects bus
+  const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.setValueAtTime(freq, at);
+  if (glide) for (const [f, dt] of glide) o.frequency.linearRampToValueAtTime(f, at + dt);
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+  o.connect(g); g.connect(pan(SND.fx)); o.start(at); o.stop(at + len + 0.05);
+}
+function pan(dest) { if (!AC.createStereoPanner) return dest; const p = AC.createStereoPanner(); p.pan.value = Math.random() * 1.4 - 0.7; p.connect(dest); return p; }
+function noiseHit(at, len, vol, type, freq, brown) {
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = brown ? SND.brown : SND.white; f.type = type; f.frequency.value = freq;
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + Math.min(0.2, len * 0.1)); g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+  s.connect(f); f.connect(g); g.connect(pan(SND.fx)); s.start(at, Math.random() * 1.5, len + 0.1);
+}
+const gull = at => { const f = 1300 + Math.random() * 500; for (let k = 0, n = 2 + Math.random() * 3 | 0; k < n; k++) snd('triangle', f, at + k * 0.32, 0.28, 0.035, [[f * 1.55, 0.06], [f * 0.95, 0.26]]); };
+const bell = at => { for (let k = 0; k < 2; k++) for (const [m, v] of [[1, 0.05], [2.76, 0.02], [5.4, 0.008]]) snd('sine', 1580 * m, at + k * 0.22, 1.1, v); };
+function viewSea() {   // how much of the view is open water
+  let w = 0, n = 0;
+  for (let gy = 1; gy < 6; gy++) for (let gx = 1; gx < 8; gx++) { const [x, y] = toTile(W * gx / 8, H * gy / 6), c = at(x, y); n++; if (c ? c.w && c.t === 'w' : y + x > N) w++; }
+  return w / n;
+}
+function soundTick() {
+  if (!AC || AC.state !== 'running' || !SND) return;
+  const t = AC.currentTime, set = (n, v) => n.g.gain.setTargetAtTime(v, t, 0.8);
+  const close = clamp((zoom * dpr - 0.3) / 2, 0, 1), sea = viewSea(), st = storm > 0 ? Math.min(1, storm / 1500, (17000 - storm) / 1500) : 0;
+  const busy = replay ? 0.3 : Math.min(1, cars.length / 220);
+  set(SND.traffic, 0.07 + 0.28 * busy * (0.35 + 0.65 * close) * (1 - 0.45 * nightLive));
+  set(SND.waves, 0.32 * sea * (0.45 + 0.55 * close));
+  set(SND.wind, 0.05 + 0.1 * (1 - close) + 0.15 * st);
+  set(SND.rain, 0.24 * st);
+  set(SND.crowd, (fw.length || gp > 0 ? 0.1 : 0) * (0.4 + 0.6 * close));
+  set(SND.cricket, nightLive > 0.7 && !st ? 0.006 * (1 - sea) * (Math.sin(t * 0.7) > -0.2 ? 1 : 0) : 0);
+  if (sea > 0.12 && nightLive < 0.6 && Math.random() < 0.05 * sea) gull(t + Math.random() * 0.2);
+  if (trams.length && close > 0.25 && Math.random() < 0.012 * Math.min(4, trams.length)) bell(t + Math.random() * 0.2);
+  if (fires.size) for (let k = Math.min(10, 2 + fires.size * 2); k > 0; k--) if (Math.random() < 0.6) noiseHit(t + Math.random() * 0.25, 0.012 + Math.random() * 0.03, 0.05 + 0.08 * close, 'highpass', 1800 + Math.random() * 2000);
+  if (fires.size) set(SND.crowd, 0.05 * (0.4 + 0.6 * close));
+  if (flash > 0.8 && now - lastFlash > 1500) { lastFlash = now; noiseHit(t + 0.4 + Math.random(), 3.2, 0.5, 'lowpass', 160, true); }
+}
+function setSound(on) {
+  soundOn = on; try { localStorage.setItem(SOUND_KEY, on ? '1' : '0'); } catch (e) {}
+  $('sound').textContent = on ? '🔊' : '🔇'; $('sound').classList.toggle('on', on);
+  if (on) {
+    if (!AC && !soundBuild()) { toast('Sound is not supported in this browser'); return; }
+    AC.resume(); SND.master.gain.setTargetAtTime(0.5, AC.currentTime, 0.4);
+    if (!sndTimer) sndTimer = setInterval(soundTick, 250);
+  } else if (AC) { SND.master.gain.setTargetAtTime(0, AC.currentTime, 0.15); clearInterval(sndTimer); sndTimer = 0; setTimeout(() => { if (!soundOn) AC.suspend(); }, 600); }
+}
+if (soundOn) {   // browsers only let sound start from a click or a key: wait for the first one
+  const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); if (soundOn) setSound(true); };
+  addEventListener('pointerdown', go, true); addEventListener('keydown', go, true);
+}
+document.addEventListener('visibilitychange', () => { if (AC && soundOn) { if (document.hidden) AC.suspend(); else AC.resume(); } });
+
+// ---- the buttons, keys and floating bars ----
+$('wgraph').onclick = () => openGraph(graphKey >= 0 ? graphKey : 0);
+$('wlapse').onclick = startLapse;
+$('wphoto').onclick = () => setPhoto(true);
+$('sound').onclick = () => setSound(!soundOn);
+$('wshare').onclick = shareCity;
+$('graph').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { graphKey = +b.dataset.g; drawGraph(); });
+$('gclose').onclick = closeGraph;
+$('lapsestop').onclick = stopLapse;
+$('psave').onclick = savePhoto;
+$('ptilt').onclick = () => { tilt = !tilt; document.body.classList.toggle('tilt', photo && tilt); $('ptilt').classList.toggle('on', tilt); if (photo && tilt && !tiltRaf) tiltLoop(); };
+$('pexit').onclick = () => setPhoto(false);
+$('sound').textContent = soundOn ? '🔊' : '🔇';
+window.addEventListener('keydown', e => {   // capture: runs before the game's own keys, and holds them back during a replay
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (replay) { if (k === 'escape' || k === 'l') stopLapse(); if (!/^arrow|^[wasd]$/.test(k)) { e.stopImmediatePropagation(); e.preventDefault(); } return; }
+  if (k === 'p') { setPhoto(!photo); e.stopImmediatePropagation(); }
+  else if (k === 'l' && !photo) { startLapse(); e.stopImmediatePropagation(); }
+  else if (k === 'escape') { if (photo) setPhoto(false); else closeGraph(); }
+  else if (photo && k === 'enter') savePhoto();
+}, true);
+
+// ---- offline and installable (only over http/https: a file:// page has no service worker) ----
+if (/^https?:$/.test(location.protocol)) {
+  const head = document.head, add = (tag, a) => { const el = document.createElement(tag); for (const k in a) el.setAttribute(k, a[k]); head.appendChild(el); };
+  add('link', { rel: 'manifest', href: 'manifest.webmanifest' });
+  add('link', { rel: 'apple-touch-icon', href: 'assets/icon-192.png' });
+  add('meta', { name: 'theme-color', content: '#059669' });
+  add('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
+  if ('serviceWorker' in navigator) {
+    const reg = () => navigator.serviceWorker.register('sw.js').catch(() => {});
+    if (document.readyState === 'complete') reg(); else addEventListener('load', reg);
+  }
+}
+function watchStart(fresh) { lapseInit(fresh); drawSpark(); closeGraph(); }   // start() calls this, before a new city is planned
+
+// =====================================================================
 //  main loop
 // =====================================================================
 let acc = 0, prev = 0, clock = DAY_MS * 0.3, fwTimer = 8000;
@@ -4040,10 +4603,12 @@ function frame(t) {
 }
 
 function start(fresh) {
-  if (fresh || !load()) { newCity(Date.now() & 0xffffff); fresh = true; }
+  const want = takeSeed();
+  if (fresh || !load() || (want !== null && S.seed !== want)) { newCity(want !== null ? want : Date.now() & 0xffffff); fresh = true; }
   cars = []; boats = []; trams = []; monos = []; flight.ph = 'wait'; storm = 0; fires.clear(); twister = null; raid = []; S.gond = S.gond || []; S.funi = S.funi || [];
   computeStatic(); computeMaps(); computeStats(); refresh(); centerCamera();
-  if (fresh) { autoPlan(Date.now()); S.speed = 1; save(); toast('The planners have laid out the streets. Sit back and watch the city grow: add monuments, trigger events.', 7000); }
+  watchStart(fresh);
+  if (fresh) { autoPlan(S.seed); S.speed = 1; save(); toast('The planners have laid out the streets. Sit back and watch the city grow: add monuments, trigger events.', 7000); }
 }
 
 resize();
