@@ -321,6 +321,7 @@ function computeMaps() {
     }
   }
   computeWalks();
+  computeQuarters();
 }
 const CBD_POP = [1500, 30000, 80000];
 function updateCBD(quiet) {   // a new business district forms around the densest block of commerce
@@ -421,6 +422,7 @@ function tick() {
   if (!S.tram && stats.pop >= 120 && roadList.length >= 12) { S.tram = 1; computeMaps(); news('🚋 A tramway now runs along the main streets'); }
   else if (S.tram && S.tick % 6 === 0 && tramWant() > tramLines.length) { const n = tramLines.length; computeMaps(); if (tramLines.length > n) news('🚋 A new tram line opens: ' + tramLines.length + ' lines now cross the city'); }
   cableways();
+  eventsMonth();
   if (!S.mono && stats.pop >= 4000) { S.mono = 1; computeMaps(); if (monoPath.length) news('🚝 A monorail now glides above the streets' + (S.airport ? ', out to the airport' : '')); else S.mono = 0; }
   if (!S.subway && stats.pop >= 1200) { S.subway = 1; news('🚇 The first subway stations have opened (press X to see the lines)'); }
   computeSubway();
@@ -461,6 +463,7 @@ function tick() {
 function placeCost(id, c, x, y) {
   if (!c || c.t === 'A') return -1;
   if (c.h >= 5) {   // mountains: only roads, and they go in a tunnel
+    if (id === 'monu' && nextMonuHill()) return c.t === 'g' || c.t === 't' ? COST.monu : -1;   // the castle may crown a peak
     if (id === 'doze') return c.t === 'r' ? COST.doze : -1;
     if (id !== 'road' && id !== 'bike' && id !== 'free') return -1;
     if (c.t === 'r') return (c.l || 0) === ROADK[id] ? -1 : COST[id];
@@ -549,6 +552,7 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 function setTool(id) {
+  if (id === 'monu' && S) monuPick(tool === 'monu');
   tool = id;
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === id));
   canvas.style.cursor = id === 'pan' ? 'grab' : 'crosshair';
@@ -561,9 +565,10 @@ function describe(x, y) {
     if (JOBS[t]) bits.push(JOBS[t][c.l].toLocaleString() + ' jobs');
     if (t === 'E') bits.push(SEATS[c.l] + ' school places');
     const fr = gfx === 'models' && BK && c.l && BK.frames[t + c.l], mans = fr && fr[c.v % fr.length][9] === 'mansion';
-    if (c.sc) return '<b>Ruins</b> · the lot will be rebuilt in a few months';
+    if (c.sc) return ruinNote(c);
     let s = `<b>${c.l ? (mans ? (t === 'C' ? 'Mansions arcade' : 'Mansions block') : LEVEL_NAME[t][c.l]) : ZONE[t].name + ' lot'}</b>` + (c.l ? ' · ' + bits.join(', ') : '');
     if (mans) s += '<br>Guesthouses, curry stalls and money changers stacked seventeen floors high';
+    s += quarterNote(i, t);
     if (stationSet[i]) s += '<br>🚇 Subway station in the podium';
     if (c.d) s += '<br><span class="neg">Run-down</span> · half empty: ' + (!access[i] ? 'no road nearby' : c.l > levelCap(i, c) ? 'the area no longer supports a building this size' : 'will be renovated when demand returns');
     if (!access[i]) return s + '<br><span class="neg">No road within 2 tiles</span>';
@@ -596,11 +601,11 @@ function describe(x, y) {
   if (c.t === 'S') return `<b>${STADIUM[c.v % STADIUM.length]}</b> · landmark, match days fill the city with visitors, +$80/mo`;
   if (c.t === 'V') return `<b>${TOWER[c.v % TOWER.length]}</b> · landmark seen from the whole city, draws tourists, +$40/mo`;
   if (c.t === 'r' && c.tn) return '<b>Road tunnel</b> · through the mountain';
-  if (c.h >= 5) return '<b>Mountain</b> · too steep to build on, but roads can tunnel through';
+  if (c.h >= 5 && c.t !== 'L') return '<b>Mountain</b> · too steep to build on, but roads can tunnel through';
   return {
     g: beach[i] ? 'Beach' : c.h >= 2 ? 'Hillside · homes here get a view' : 'Grass', t: 'Trees', w: 'Sea',
     p: '<b>Park</b> · raises land value around it',
-    L: `<b>${MONU[c.v % MONU.length].name}</b> · monument, draws tourists, +$15/mo`,
+    L: `<b>${MONU[c.v % MONU.length].name}</b> · monument, draws tourists, +$15/mo` + monuNote(c.v),
     r: `<b>${ROADNAME[c.l || 0]}${c.w ? ' bridge' : ''}</b>` + ['', ' · homes nearby grow taller', ' · fast, lifts commerce and industry, noisy for homes next to it', ' · no cars, lifts shops and leisure'][c.l || 0] + (monoSet[i] === 2 ? ' · monorail station' : '') + (S.stations.includes(i) ? ' · subway station' : tramSet[i] === 2 ? ' · tram stop' : tramSet[i] ? ' · tram line' : '') + (walkSet[i] ? ' · elevated walkway overhead' : ''),
     K: '<b>Casino</b> · landmark, +$60/mo', M: '<b>Marina</b> · landmark, +$10/mo',
   }[c.t];
@@ -2121,6 +2126,102 @@ const MONU = [
 ];
 // hand-modelled monuments, baked with the 3D models (the drawing is a fallback when sprites are off)
 [['Five-storey pagoda', 14], ['Sail opera house', 6], ['Great seated statue', 9], ['Steel globe', 4], ['Twin-spired cathedral', 3], ['Glass pyramid', 12]].forEach(([name, fb], k) => MONU.push({ name, bk: k, fn: () => MONU[fb].fn(fb) }));
+// ---- more monuments: q = the quarter it draws around it (see computeQuarters), hill = may stand on a mountain top ----
+function glassDome(x, y, z, r, rh, lit) {   // greenhouse: palms under a ribbed glass dome
+  const [px, py] = pj(x, y, z);
+  ctx.fillStyle = K('#2f7d40'); ctx.beginPath(); ctx.ellipse(px, py - rh * 0.25, r * 0.8, rh * 0.45, 0, 0, 6.3); ctx.fill();
+  circle(K('#43a457'), px - r * 0.3, py - rh * 0.45, r * 0.32); circle(K('#63bd6c'), px + r * 0.25, py - rh * 0.6, r * 0.28);
+  if (NIGHT) glow('#c8ffd8', 10);
+  ctx.globalAlpha = NIGHT ? 0.5 : 0.42; dome(x, y, z, r, rh, NIGHT ? '#e6ffe9' : '#d6f1fa'); ctx.globalAlpha = 1; unglow();
+  ctx.strokeStyle = K('#f4f8fa'); ctx.lineWidth = 0.6;
+  for (const f of [-0.66, -0.33, 0, 0.33, 0.66]) { ctx.beginPath(); ctx.ellipse(px, py, Math.abs(f) * r + 0.01, rh, 0, f < 0 ? Math.PI : 1.5 * Math.PI, f < 0 ? 1.5 * Math.PI : 2 * Math.PI); ctx.stroke(); }
+  for (const f of [0.35, 0.7]) { ctx.beginPath(); ctx.ellipse(px, py - rh * f, r * Math.sqrt(1 - f * f), r * Math.sqrt(1 - f * f) / 2, 0, 0, Math.PI); ctx.stroke(); }
+  ln(K('#f4f8fa'), 0.8, [px, py - rh], [px, py - rh - 3]);
+}
+function shell(xc, yc, w, h, z, k) {   // one concrete sail of the opera house, opening towards the front left
+  const A = pj(xc - w, yc, z), B = pj(xc + w, yc, z), T = pj(xc + w * 0.35, yc - 0.06, z + h), C = pj(xc + w * 0.7, yc - 0.14, z);
+  const g = pj(xc + w * 0.1, yc, z + h * 0.55);
+  ctx.fillStyle = NIGHT ? '#ffd98a' : K('#9cc0d4'); ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(g[0], g[1]); ctx.lineTo(B[0], B[1]); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = K('#e8e4da', 0.72); ctx.beginPath(); ctx.moveTo(B[0], B[1]); ctx.quadraticCurveTo(T[0] + 4, T[1] + h * 0.35, T[0], T[1]); ctx.quadraticCurveTo(C[0] + 2, C[1] - h * 0.5, C[0], C[1]); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = K('#f7f4ec'); ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.quadraticCurveTo(A[0] + (T[0] - A[0]) * 0.1, T[1] + h * 0.1, T[0], T[1]);
+  ctx.quadraticCurveTo(g[0] + 2, g[1] - h * 0.1, g[0], g[1]); ctx.quadraticCurveTo(g[0] - 2, g[1] + h * 0.15, A[0] + (g[0] - A[0]) * 0.4, A[1] - 1); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = K('#d9d4c8'); ctx.lineWidth = 0.5;
+  for (let f = 0.25; f < 1; f += 0.25) { ctx.beginPath(); ctx.moveTo(A[0] + (T[0] - A[0]) * f * 0.5, A[1] + (T[1] - A[1]) * f); ctx.lineTo(T[0], T[1]); ctx.stroke(); }
+}
+MONU.push(
+  { name: 'Giant Ferris wheel', q: 'fun', note: '🎡 Fun fairs, cafés and leisure grow faster around it', fn(k) {
+    tq(K('#9bd486'), -0.48, -0.48, 0.48, -0.26, 0.05); prism(-0.36, -0.28, 0.36, 0.28, 0, 2.5, '#c9c0ae', '#e3d6b8');
+    const hub = 58, leg = '#dfe6ee';
+    for (const y of [-0.22, 0.22]) {
+      ln(K(leg, 0.9), 2.6, pj(-0.36, y, 2.5), pj(0, y * 0.3, hub)); ln(K(leg), 2.6, pj(0.36, y, 2.5), pj(0, y * 0.3, hub));
+      ln(K(leg, 0.8), 1, pj(-0.18, y * 0.65, hub / 2 + 2), pj(0.18, y * 0.65, hub / 2 + 2));
+    }
+    ln(K('#aeb6c2'), 2.2, pj(0, -0.07, hub), pj(0, 0.07, hub));
+    if (META) META.wheel.push([0, -hub, 46, k]);
+    prism(-0.16, 0.2, 0.16, 0.42, 0, 7, '#f2d5c4'); hip(-0.19, 0.17, 0.19, 0.45, 7, 4, ACC[k % 8]); awning(-0.16, 0.16, 0.42, 6, ACC[(k + 2) % 8]);
+    flag(-0.44, 0.44, 0, 14, ACC[k % 8]); flag(0.44, 0.44, 0, 14, ACC[(k + 3) % 8]); lamp(-0.44, 0.1, 0); lamp(0.44, -0.2, 0);
+    if (NIGHT) { glow('#ffe9a8', 5); for (let i = 0; i < 6; i++) { const p = pj(-0.4 + i * 0.16, 0.47, 9 - Math.sin(i * 0.9) * 1.5); circle('#ffe9a8', p[0], p[1], 0.8); } unglow(); }
+  } },
+  { name: 'Shell opera house', q: 'arts', note: '🎭 Theatres, galleries and students gather in the streets around it', fn(k) {
+    tq(K('#cfe3e6'), -0.48, 0.24, 0.48, 0.48, 0.05); pool(-0.46, 0.3, 0.46, 0.46, 0);
+    prism(-0.46, -0.42, 0.46, 0.26, 0, 8, '#c9b99a', '#e3d6b8');
+    for (let i = 0; i < 4; i++) lf(K('#efe4c4', 0.92 - i * 0.04), -0.3 + i * 0.02, 0.3 - i * 0.02, 0.26 + i * 0.012, 8 - i * 2, 8 - i * 2 - 1.2);
+    wgrid(-0.46, -0.42, 0.46, 0.26, 1.5, 7, 6, 0.1, ST.shop);
+    const nf = NF; if (NIGHT) NF = 0.35;   // floodlit sails
+    shell(-0.26, -0.14, 0.13, 26, 8, k); shell(-0.06, -0.12, 0.16, 36, 8, k); shell(0.16, -0.1, 0.17, 44, 8, k);
+    shell(-0.18, 0.12, 0.09, 18, 8, k); shell(0.02, 0.14, 0.11, 24, 8, k); shell(0.24, 0.16, 0.12, 30, 8, k); NF = nf;
+    lamp(-0.44, 0.28, 8, '#ffd98a'); lamp(0.44, -0.4, 8, '#ffd98a');
+  } },
+  { name: 'Bronze colossus', note: 'A landmark seen from across the bay, draws tourists', fn(k) {
+    const br = k % 2 ? '#6f9c8a' : '#a8743c';
+    tq(K('#9bd486'), -0.48, -0.48, 0.48, 0.48, 0.05);
+    prism(-0.42, -0.42, 0.42, 0.42, 0, 3, '#c9c0ae'); prism(-0.26, -0.26, 0.26, 0.26, 3, 9, STONE); prism(-0.17, -0.17, 0.17, 0.17, 9, 30, '#d9cfb8');
+    lf(K('#b8ad94'), -0.1, 0.1, 0.17, 14, 24); rf(K('#b8ad94', 0.8), 0.17, -0.1, 0.1, 14, 24); prism(-0.2, -0.2, 0.2, 0.2, 30, 33, '#efe8d8');
+    const nf = NF; if (NIGHT) NF = 0.45;   // floodlit from the plinth
+    prism(-0.075, 0.0, -0.025, 0.06, 33, 58, br); prism(0.02, -0.07, 0.07, -0.01, 33, 58, br);   // striding legs
+    quad(K(br, 0.86), pj(-0.1, 0.06, 50), pj(0.1, 0.06, 50), pj(0.07, 0.05, 80), pj(-0.07, 0.05, 80));   // robe
+    quad(K(br, 0.66), pj(0.1, 0.06, 50), pj(0.1, -0.08, 50), pj(0.07, -0.05, 80), pj(0.07, 0.05, 80));
+    prism(-0.1, -0.05, 0.1, 0.05, 78, 83, br);
+    const nk = pj(0, 0, 83), hd = pj(0, 0, 90); ln(K(br, 0.8), 2.4, nk, hd); circle(K(br), hd[0], hd[1], 4.3); circle(K(br, 0.75), hd[0] + 1.6, hd[1] + 0.6, 2.6);
+    const sh = pj(0.09, 0, 81), hand = pj(0.13, 0.02, 104), disc = pj(0.14, 0.02, 111);
+    ln(K(br, 0.85), 3.2, sh, hand);
+    if (NIGHT) glow('#ffd36b', 14); circle(NIGHT ? '#ffe39a' : K(GOLD), disc[0], disc[1], 6.5); unglow();
+    if (!NIGHT) circle(K(GOLD, 1.15), disc[0] - 1.5, disc[1] - 1.5, 2.4);
+    const sl = pj(-0.09, 0, 81), lh = pj(-0.14, 0.03, 62); ln(K(br, 0.8), 3, sl, lh);
+    const st = pj(-0.15, 0.04, 98); ln(K('#8a7a5a'), 1.4, pj(-0.15, 0.04, 33), st); tri(K(GOLD), [st[0] - 2, st[1]], [st[0] + 2, st[1]], [st[0], st[1] - 6]);
+    NF = nf; for (const [x, y] of [[-0.42, 0.42], [0.42, 0.42], [0.42, -0.42]]) lamp(x, y, 3, '#ffd98a');
+    treeAt(-0.4, -0.1, 3, 0.55); treeAt(0.1, -0.4, 3, 0.55);
+  } },
+  { name: 'Botanical garden', q: 'arts', note: '🌿 Its glasshouses draw students, researchers and an arts crowd', fn(k) {
+    tq(K('#8fd07c'), -0.48, -0.48, 0.48, 0.48, 0.05);
+    tq(K('#e3d6b8'), -0.48, -0.035, 0.48, 0.035, 0.1); tq(K('#e3d6b8'), -0.035, -0.48, 0.035, 0.48, 0.1);
+    const FL = ['#e06a8a', '#f2c94c', '#b05ad9', '#ff7a2f', '#f4f1ea'];
+    for (let i = 0; i < 26; i++) { const x = 0.08 + (i % 6) * 0.065, y = 0.1 + (i / 6 | 0) * 0.07; const p = pj(x, y, 0.3); ctx.fillStyle = K(FL[(i + k) % 5]); ctx.fillRect(p[0] - 1.2, p[1] - 1, 2.4, 1.6); }
+    prism(-0.42, -0.42, 0.0, -0.06, 0, 2, '#e8e4da'); glassDome(-0.21, -0.24, 2, 17, 24);
+    prism(0.1, -0.36, 0.4, -0.08, 0, 2, '#e8e4da'); glassDome(0.25, -0.22, 2, 9, 12);
+    prism(-0.42, 0.08, -0.08, 0.42, 0, 2, '#e8e4da'); glassDome(-0.25, 0.25, 2, 10, 13);
+    bush(0.44, 0.06, 0); bush(0.06, 0.44, 0); treeAt(0.42, 0.42, 0, 0.6); lamp(0.06, 0.06, 0, '#ffd98a');
+  } },
+  { name: 'Hilltop castle', q: 'old', hill: true, note: '🏰 Old-town houses and heritage visitors gather below it. Best on high ground', fn(k) {
+    const R0 = 0.48, R1 = 0.36, Hm = 14, rock = '#8c8578';
+    quad(K(rock, 0.86), pj(-R0, R0, 0), pj(R0, R0, 0), pj(R1, R1, Hm), pj(-R1, R1, Hm));
+    quad(K(rock, 0.66), pj(R0, R0, 0), pj(R0, -R0, 0), pj(R1, -R1, Hm), pj(R1, R1, Hm));
+    for (let i = 0; i < 14; i++) { const t = gr(), u = gr() * 0.8, s = R0 - (R0 - R1) * u, z = Hm * u; if (i % 2) lf(K(rock, 0.72), -s + t * 1.6 * s, -s + t * 1.6 * s + 0.07, s, z, z + 2.2); else rf(K(rock, 0.55), s, -s + t * 1.6 * s, -s + t * 1.6 * s + 0.07, z, z + 2.2); }
+    tq(K('#7cbf6a'), -R1, -R1, R1, R1, Hm); bush(-0.42, 0.44, 0, 2); bush(0.44, 0.1, 0, 2); bush(0.1, 0.46, 0, 1.8);
+    const zb = Hm, w = '#d8cfbc', roof = k % 2 ? '#4f6b8a' : '#b8382c', nf = NF; if (NIGHT) NF = 0.6;   // floodlit walls
+    const tower = (x, y, h, r) => { cylTower(x, y, zb, zb + h, r, w, ST.old, 8); cone(x, y, zb + h, r + 1.3, h * 0.55, roof); flag(x, y, zb + h + h * 0.55, 6, '#f2c94c'); };
+    tower(-0.29, -0.29, 30, 4.2);
+    prism(-0.3, -0.3, 0.3, 0.3, zb, zb + 11, w);
+    for (let i = 0; i < 7; i++) { prism(-0.3 + i * 0.09, 0.27, -0.26 + i * 0.09, 0.3, zb + 11, zb + 13, w); prism(0.27, -0.3 + i * 0.09, 0.3, -0.26 + i * 0.09, zb + 11, zb + 13, w); }
+    block(-0.17, -0.17, 0.08, 0.08, zb + 11, zb + 40, '#e3dac6', ST.old, 7, 0.1); hip(-0.19, -0.19, 0.1, 0.1, zb + 40, 12, roof);
+    cylTower(0.12, -0.14, zb + 11, zb + 50, 3.6, w, ST.old, 7); cone(0.12, -0.14, zb + 50, 5, 17, roof); flag(0.12, -0.14, zb + 67, 8, '#c0392b');
+    tower(0.29, -0.29, 22, 3.8); tower(-0.29, 0.29, 22, 3.8);
+    lf(NIGHT ? '#ffd98a' : K('#3b2f1c'), -0.06, 0.06, 0.3, zb, zb + 7);
+    ln(K('#cdbf9c'), 1.6, pj(-0.05, 0.48, 0), pj(0.2, 0.42, Hm * 0.45)); ln(K('#cdbf9c'), 1.6, pj(0.2, 0.42, Hm * 0.45), pj(0, 0.36, Hm));
+    tower(0.29, 0.29, 20, 3.8); NF = nf;
+    if (NIGHT) { const p = pj(0, 0.3, zb + 3); glow('#ffd98a', 8); circle('#ffd98a', p[0] - 7, p[1] - 3, 1); circle('#ffd98a', p[0] + 7, p[1] + 1, 1); unglow(); }
+  } },
+);
 
 // ---- old town --------------------------------------------------------
 function gH(l, k) {
@@ -2352,10 +2453,10 @@ function renderSprite(s, night, lv) {
   cv.width = Math.ceil((TW + padX * 2) * sc); cv.height = Math.ceil((s.hmax + TH + 30) * sc);
   const g = cv.getContext('2d'); g.scale(sc, sc);
   const keep = [ctx, OX, OY, NF, NIGHT, SLP, LOD, SPS, STATIC]; SLP = null; LOD = false; SPS = sc; STATIC = null;
-  ctx = g; OX = TW / 2 + padX; OY = s.hmax + 10 + TH / 2; NF = night ? 1 : 0; NIGHT = night;
+  ctx = g; OX = TW / 2 + padX; OY = s.hmax + 10 + TH / 2; NF = night ? 1 : 0; NIGHT = night && s.decay !== 'k';
   gr = rng(s.seed); wr = rng(s.seed * 31 + 7); META = { lights: [], smoke: [], wheel: [] };
   s.fn();
-  if (s.decay) grime(g, cv.width / sc, cv.height / sc, s.seed, night);
+  if (s.decay && s.decay !== 'k') grime(g, cv.width / sc, cv.height / sc, s.seed, night);
   const out = { img: cv, sx: 0, sy: 0, sw: cv.width, sh: cv.height, ox: OX, oy: OY, w: cv.width / sc, h: cv.height / sc, t: now };
   s.meta = META;
   [ctx, OX, OY, NF, NIGHT, SLP, LOD, SPS, STATIC] = keep; META = null;
@@ -2429,7 +2530,9 @@ function bakedFrame(t, l, v, port) {
 function decayed(s, n, P) {   // a run-down copy of a baked sprite
   const f = s.frame, k = P.lv, w = f[3] >> k, h = f[4] >> k, sc = SS / (1 << k), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
   const g = cv.getContext('2d'); g.drawImage(P.img, f[1] >> k, f[2] >> k, w, h, 0, 0, w, h);
-  g.setTransform(sc, 0, 0, sc, 0, 0); grime(g, w / sc, h / sc, s.seed, !!n);
+  g.setTransform(sc, 0, 0, sc, 0, 0);
+  if (s.decay === 'k') { if (n) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(10,14,34,.8)'; g.fillRect(0, 0, w / sc, h / sc); g.globalCompositeOperation = 'source-over'; } }   // blacked out: the day look sunk into the night, no lights
+  else grime(g, w / sc, h / sc, s.seed, !!n);
   return { img: cv, sx: 0, sy: 0, sw: w, sh: h, ox: f[5], oy: f[6], w: f[3] / SS, h: f[4] / SS, t: now };
 }
 function bakedOf(group, k, decay) {   // any baked group, by index
@@ -2463,7 +2566,7 @@ function texOf(s, n) {   // what to draw for a sprite by day (0) or night (1) at
   }
   const c = s.tex[n]; let m = c[LV];
   if (!m) {
-    if (f) { const P = pageTex(n, f[0], LV); if (!P) return null; m = c[P.lv] || (c[P.lv] = decayed(s, n, P)); }
+    if (f) { const P = pageTex(s.decay === 'k' ? 0 : n, f[0], LV); if (!P) return null; m = c[P.lv] || (c[P.lv] = decayed(s, n, P)); }
     else m = c[LV] = renderSprite(s, !!n, LV);
   }
   m.t = now; return m;
@@ -2521,6 +2624,7 @@ function updateCars(dt) {
   if (cars.length > want) cars.length = want;
   while (cars.length < want) cars.push(spawnCar());
   for (const c of cars) {
+    if (EV.closedN && carHeld(c)) continue;   // marathon, market, flood
     const cur = at(c.x, c.y);
     if (!cur || cur.t !== 'r' || cur.l === 3) { spawnCar(c); continue; }
     if (c.nx === c.x && c.ny === c.y) { const n = nextRoad(c.x, c.y, -9, -9); c.nx = n[0]; c.ny = n[1]; c.t = 0; continue; }
@@ -2851,7 +2955,7 @@ function roadTop(x, y, z, bridge, kind) {
 }
 
 function drawGlows(x, y, c) {
-  if (c.d) return;   // run-down buildings stay dark
+  if (c.d || evSig[idx(x, y)] & 1) return;   // run-down or blacked-out buildings stay dark
   const px = (x - y) * HW, py = (x + y) * HH - ztop(c);
   if (c.t === 'r' && (x * 3 + y * 5) % 3 === 0) drawGlow(px, py, 26, 13, 'rgba(255,214,140,.9)', 0.5 * nightLive);
   else if (c.t === 'C' && c.l) drawGlow(px, py + 4, 46, 23, NEON[c.v % 8], 0.3 * nightLive);
@@ -2870,6 +2974,7 @@ function bucket(arr, i, v) { if (i < 0 || i >= M) return; if (!arr[i]) { arr[i] 
 function drawObjects(x, y, c, i) {
   OX = (x - y) * HW; OY = (x + y) * HH;
   const z = ztop(c), v = c.v % 8, sl = sloped(c) ? slopeArr[i] : null;
+  if (floodMap[i] && EV.flood && !STATIC) floodTile(c, i);   // the flood laps around whatever stands on the tile
   SLP = sl;
   switch (c.t) {
     case 't':
@@ -2933,13 +3038,14 @@ function drawObjects(x, y, c, i) {
   if (monoSet[i]) drawMonoTrack(x, y, i);
   const cb = carB[i]; if (cb && !c.tn && !LOD && !STATIC) { OY -= z; for (const e of cb) { SLP = e[0] === 'mono' ? null : sl; e[0] === 'tram' ? drawTram(e) : e[0] === 'mono' ? drawMono(e, i) : drawCar(e[0], e[1]); } OY += z; SLP = null; }
   if (walkSet[i]) { SLP = sl; drawWalk(i, z); SLP = null; }
+  if (evSig[i] || EV.live) drawEvTile(x, y, c, i, z, sl);
   const bb = boatB[i]; if (bb && !STATIC) for (const b of bb) drawBoat(b, x, y);
   if (fires.size && !STATIC && fires.has(i)) drawFire(OX, OY - z, i);
 }
 function zoneSprite(x, y, c) {   // the sprite of a zoned building: a baked 3D model, or a hand-drawn look
   const port = c.t === 'I' && c.l === 3 && DIRS.some(([dx, dy]) => { const n = at(x + dx, y + dy); return n && n.w; });
-  const t = c.t, l = c.l, vv = c.v, vc = vv % 24, bf = bakedFrame(t, l, vv, port);
-  const s = bf ? getSprite('B' + t + l + '_' + (vv % BK.frames[t + l].length) + (c.d ? 'd' : ''), 0, t.charCodeAt(0) * 1000 + l * 100 + vv, null, c.d) : getSprite(t + l + '_' + vc + (port ? 'p' : '') + (c.d ? 'd' : ''), HMAX[t][l], t.charCodeAt(0) * 1000 + l * 100 + vc + (port ? 5000 : 0), () => drawLook(t, l, vc, port), c.d);
+  const t = c.t, l = c.l, vv = c.v, vc = vv % 24, bf = bakedFrame(t, l, vv, port), dm = c.d ? 'd' : evSig[idx(x, y)] & 1 ? 'k' : '';   // k = blacked out: unlit at night
+  const s = bf ? getSprite('B' + t + l + '_' + (vv % BK.frames[t + l].length) + dm, 0, t.charCodeAt(0) * 1000 + l * 100 + vv, null, dm) : getSprite(t + l + '_' + vc + (port ? 'p' : '') + dm, HMAX[t][l], t.charCodeAt(0) * 1000 + l * 100 + vc + (port ? 5000 : 0), () => drawLook(t, l, vc, port), dm);
   if (bf) s.frame = bf;
   return s;
 }
@@ -2994,7 +3100,7 @@ function drawWalk(i, z) {   // elevated walkways: a glazed footbridge across the
   }
 }
 function roadLife(x, y, z, kind) {   // lamps, trees, walkers and cyclists
-  const lampHere = (x * 3 + y * 5) % 3 === 0, lit = nightLive > 0.3 ? '#ffe2a0' : K('#f4f1ea');
+  const lampHere = (x * 3 + y * 5) % 3 === 0, lit = nightLive > 0.3 && !(evSig[idx(x, y)] & 1) ? '#ffe2a0' : K('#f4f1ea');
   const alongX = (() => { const a = at(x + 1, y), b = at(x - 1, y); return (a && a.t === 'r') || (b && b.t === 'r'); })();
   if (kind === 2) {
     if (lampHere) {   // tall twin lamp on the central barrier
@@ -3095,7 +3201,7 @@ function scanScene() {   // find the tiles that changed since the last look and 
   const changed = [];
   for (let i = 0; i < M; i++) {
     const c = S.grid[i];
-    const h = ((((c.t.charCodeAt(0) * 31 + (c.l | 0)) * 31 + (c.v | 0)) * 31 + (c.d ? 1 : 0) + (c.tn ? 2 : 0) + (access[i] ? 4 : 0) + tramSet[i] * 8 + monoSet[i] * 32 + stationSet[i] * 128 + (i === peakI ? 256 : 0) + (c.sc ? 512 : 0)) * 31 + walkSet[i] + 1) | 0;
+    const h = ((((c.t.charCodeAt(0) * 31 + (c.l | 0)) * 31 + (c.v | 0)) * 31 + (c.d ? 1 : 0) + (c.tn ? 2 : 0) + (access[i] ? 4 : 0) + tramSet[i] * 8 + monoSet[i] * 32 + stationSet[i] * 128 + (i === peakI ? 256 : 0) + (c.sc ? 512 : 0) + evSig[i] * 1024) * 31 + walkSet[i] + 1) | 0;
     if (h !== sig[i]) { sig[i] = h; tsp[i] = null; changed.push(i); }
   }
   if (!changed.length) return;
@@ -3197,6 +3303,7 @@ function draw(dt) {
     for (const [u, v, s, ph] of stars) { ctx.globalAlpha = nightLive * (0.5 + 0.4 * Math.sin(now / 900 + ph)); ctx.fillRect(u * canvas.width, v * canvas.height, s * dpr, s * dpr); }
     ctx.globalAlpha = 1;
   }
+  drawSkyFx();
   ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * cam.x, dpr * cam.y);
   // three ways to draw, by how much of the map is in view: far away the whole standing city comes from the
   // cache, closer up only the ground does and the buildings and traffic are drawn tile by tile, and right up
@@ -3247,11 +3354,13 @@ function draw(dt) {
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(d[0], d[1]); ctx.lineTo(e[0], e[1]); ctx.closePath(); ctx.stroke();
   }
   drawCableways(); drawDisasters();
+  drawEvents(dt);
   if (xray) drawSubwayMap();
   drawFlight();
   drawHeli();
   drawFireworks(dt);
   drawWeather(dt);
+  drawEventsScreen(dt);
 }
 
 // =====================================================================
@@ -3575,7 +3684,7 @@ let twister = null, raid = [], fireStep = 0, wreckage = 0;
 const burnable = c => (ZONE[c.t] && c.l > 0) || (c.t === 't' && !c.w);
 function ruin(i) {   // a building is lost: the lot stays in ruins for a few months, then the city rebuilds
   const c = S.grid[i];
-  if (ZONE[c.t] && c.l) { c.l = 0; c.d = 0; c.sc = S.tick + 4 + (Math.random() * 5 | 0); wreckage++; return true; }
+  if (ZONE[c.t] && c.l) { c.pl = Math.max(c.pl || 0, c.l); c.rs = S.tick; c.l = 0; c.d = 0; c.sc = S.tick + 9 + (Math.random() * 7 | 0); wreckage++; return true; }   // rs, pl: see eventsMonth
   if (c.t === 't' && c.h < 5) { c.t = 'g'; wreckage++; return true; }
   return false;
 }
@@ -3729,6 +3838,609 @@ function drawWeather(dt) {   // screen space
   ctx.stroke();
   if (Math.random() < dt / 2600) flash = 1;
   if (flash > 0.02) { ctx.fillStyle = `rgba(255,255,255,${0.4 * flash})`; ctx.fillRect(0, 0, w, h); flash *= Math.pow(0.992, dt); }
+}
+
+// =====================================================================
+//  events II: more disasters, gentle events, festivals, rebuilding sites, match nights, monument quarters
+// =====================================================================
+// Visual state lives here, timed in real milliseconds (a game month is only 1.2 s); what lasts goes on S.
+// evSig is folded into the scene-cache hash: bit 0 blacked out, bit 1 market stalls, bits 2-4 rebuild stage.
+const evSig = new Uint8Array(M), closed = new Uint8Array(M), floodMap = new Uint8Array(M), riotMap = new Uint8Array(M);
+const artsMap = new Uint8Array(M), oldMap = new Uint8Array(M), funMap = new Uint8Array(M);
+const evB = new Array(M).fill(null), evTouched = [];
+const EV = { quake: 0, qq: [], qt: 0, shaking: false, dust: [], flood: null, meteor: null, crater: [], dark: 0, darkList: [], riot: null, ufo: null,
+  parade: null, marathon: null, market: null, aurora: 0, heat: 0, show: 0, showT: 0, sites: [], shells: [], refl: [], flash: 0, closedN: 0,
+  live: false, cranes: [], stadia: [], lastMatch: -1, matchForce: false, qsrc: [] };
+const wpos = (x, y, z = 0) => [(x - y) * HW, (x + y) * HH - z];
+function nearTiles(i, r, f) {
+  const cx = i % N, cy = i / N | 0, R = Math.ceil(r);
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const x = cx + dx, y = cy + dy, d = Math.hypot(dx, dy); if (d <= r && inb(x, y)) f(idx(x, y), d, x, y); }
+}
+function setClosed(list, bit, on) {
+  for (const i of list) closed[i] = on ? closed[i] | bit : closed[i] & ~bit;
+  EV.closedN = 0; for (let i = 0; i < M; i++) if (closed[i]) { EV.closedN = 1; break; }
+}
+function carHeld(c) {   // closed streets: cars leave them, and cars about to turn into one take another way or wait
+  if (closed[idx(c.x, c.y)]) { for (let k = 0; k < 5; k++) { spawnCar(c); if (!closed[idx(c.x, c.y)]) break; } return true; }
+  if (!closed[idx(c.nx, c.ny)]) return false;
+  const n = nextRoad(c.x, c.y, c.nx, c.ny);
+  if (!closed[idx(n[0], n[1])] && (n[0] !== c.x || n[1] !== c.y)) { c.nx = n[0]; c.ny = n[1]; return false; }
+  return c.t > 0.4;
+}
+function roadRoute(len, ped) {   // a walk along the streets, mostly straight on, never back over itself
+  const ok = i => { const c = S.grid[i]; return c.t === 'r' && !c.tn && c.l !== 2 && (ped || c.l !== 3); };
+  const cand = roadList.filter(ok); if (!cand.length) return null;
+  let best = [];
+  for (let tr = 0; tr < 16 && best.length < len; tr++) {
+    let i = pick(cand), d = null; const path = [i], seen = new Set(path);
+    while (path.length < len) {
+      const x = i % N, y = i / N | 0, o = [];
+      for (const [dx, dy] of DIRS) if (inb(x + dx, y + dy)) { const j = idx(x + dx, y + dy); if (!seen.has(j) && ok(j)) o.push([dx, dy, j]); }
+      if (!o.length) break;
+      const st = d && o.find(q => q[0] === d[0] && q[1] === d[1]), q = st && Math.random() < 0.82 ? st : pick(o);
+      for (const [dx, dy] of DIRS) if (inb(x + dx, y + dy)) seen.add(idx(x + dx, y + dy));   // no doubling back alongside itself
+      d = q; i = q[2]; path.push(i);
+    }
+    if (path.length > best.length) best = path;
+  }
+  return best.length >= 6 ? best : null;
+}
+function along(path, s) {   // [x, y, dx, dy] at distance s (tiles) along a path of tile indices
+  const n = path.length - 1, k = clamp(Math.floor(s), 0, n - 1), f = clamp(s - k, 0, 1), a = path[k], b = path[k + 1];
+  const ax = a % N, ay = a / N | 0, bx = b % N, by = b / N | 0;
+  return [ax + (bx - ax) * f, ay + (by - ay) * f, bx - ax, by - ay];
+}
+function puff(i, n = 3) {
+  const x = i % N, y = i / N | 0, c = S.grid[i], [wx, wy] = wpos(x, y, Math.max(0, gz(c)));
+  for (let k = 0; k < n && EV.dust.length < 260; k++) EV.dust.push({ x: wx + (Math.random() - 0.5) * 40, y: wy - Math.random() * 14, r: 7 + Math.random() * 9, vx: (Math.random() - 0.5) * 0.012, life: 1 });
+}
+function wreck() { computeStats(); refresh(); sceneCheck = true; }
+function person(px, py, col, h = 1) { ctx.fillStyle = col; ctx.fillRect(px - 0.7, py - 3.6 * h, 1.4, 2.7 * h); circle(K('#e8c9a8'), px, py - 4.4 * h, 0.8); }
+
+// ---- disasters ----------------------------------------------------------
+function startQuake() {
+  const c = randomBuilding(); if (c < 0) return 0;
+  EV.quake = 4600; EV.qt = 0; EV.qq = []; let n = 0;
+  nearTiles(c, 17, (i, d) => {
+    const t = S.grid[i]; if (!(ZONE[t.t] && t.l)) return;
+    if (Math.random() < 0.6 * Math.pow(1 - d / 17, 1.2)) { EV.qq.push({ i, t: 300 + Math.random() * 3600, lost: Math.random() < 0.22 + (t.l >= 4 ? 0.12 : 0) }); n++; }
+  });
+  for (let k = 0; k < 12; k++) puff(c + ((Math.random() * 9 | 0) - 4) + ((Math.random() * 9 | 0) - 4) * N, 2);
+  return n;
+}
+function startFlood() {   // the sea rises over the low coast: every low tile the water can reach from the sea
+  floodMap.fill(0); const list = [], q = [];
+  for (const i of waterList) if (S.grid[i].t === 'w') q.push([i, 0]);
+  const reach = new Uint8Array(M); for (const [i] of q) reach[i] = 1;
+  for (let h = 0; h < q.length; h++) {
+    const [i, d] = q[h], x = i % N, y = i / N | 0;
+    for (const [dx, dy] of DIRS) {
+      if (!inb(x + dx, y + dy)) continue; const j = idx(x + dx, y + dy), c = S.grid[j];
+      if (reach[j] || c.w || c.h > 0 || d >= 4) continue;
+      reach[j] = 1; floodMap[j] = 1; list.push(j); q.push([j, d + 1]);
+    }
+  }
+  EV.flood = { t: 0, dur: 34000, list, hit: false, roads: list.filter(i => S.grid[i].t === 'r') };
+  return list;
+}
+const floodLv = () => { const f = EV.flood; if (!f) return 0; return f.t < 7000 ? f.t / 7000 : f.t > f.dur - 9000 ? Math.max(0, (f.dur - f.t) / 9000) : 1; };
+function startMeteor() {
+  const c = randomBuilding(); if (c < 0) return false;
+  const x = c % N, y = c / N | 0, [tx, ty] = wpos(x, y, Math.max(0, gz(S.grid[c])));
+  EV.meteor = { i: c, tx, ty, sx: tx - 760, sy: ty - 560, t: 0, dur: 2200, hit: false };
+  return true;
+}
+function meteorImpact(m) {
+  m.hit = true; EV.flash = 1; EV.quake = Math.max(EV.quake, 1100);
+  for (let k = 0; k < 7; k++) booms.push({ x: m.tx + (Math.random() - 0.5) * 60, y: m.ty + (Math.random() - 0.5) * 26, life: 1 - k * 0.06 });
+  nearTiles(m.i, 2.3, (i, d) => {
+    if (d <= 1.5 || Math.random() < 0.55) ruin(i); else { S.grid[i].d = ZONE[S.grid[i].t] && S.grid[i].l ? 1 : S.grid[i].d; if (Math.random() < 0.4) startFire(i, 0.12); }
+    puff(i, 3);
+  });
+  EV.crater.push({ i: m.i, life: 45000 });
+  wreck();
+}
+function startBlackout() {
+  const c = randomBuilding(); if (c < 0) return false;
+  for (const i of EV.darkList) evSig[i] &= ~1;
+  EV.darkList = []; nearTiles(c, 9 + Math.random() * 4, i => { evSig[i] |= 1; EV.darkList.push(i); });
+  EV.dark = DAY_MS * 0.9; sceneCheck = true;
+  return true;
+}
+function startRiot() {
+  const shops = []; S.grid.forEach((t, i) => { if (t.t === 'C' && t.l >= 2) shops.push(i); });
+  const c = shops.length ? pick(shops) : randomBuilding(); if (c < 0) return false;
+  riotMap.fill(0); const cops = [], crowd = [], smoke = [];
+  nearTiles(c, 5, (i, d) => {
+    const t = S.grid[i];
+    if (t.t === 'r' && !t.tn && !t.w) { if (d >= 2.5 && cops.length < 8 && Math.random() < 0.35) { cops.push(i); riotMap[i] |= 1; } else if (d < 3.5 && crowd.length < 10) { crowd.push(i); riotMap[i] |= 4; } }
+    else if (ZONE[t.t] && t.l && d < 4 && smoke.length < 5 && Math.random() < 0.35) { smoke.push(i); riotMap[i] |= 2; }
+  });
+  let f = 0; for (const i of smoke) if (f < 2 && Math.random() < 0.6) { startFire(i, 0.02); f++; }
+  EV.riot = { i: c, t: 42000, cops, crowd, smoke };
+  return true;
+}
+
+// ---- gentle events and festivals ------------------------------------------
+function startUfo() {
+  const c = randomBuilding(), i = c >= 0 ? c : (N / 2 | 0) * (N + 1), x = i % N, y = i / N | 0, [hx, hy] = wpos(x, y, 170);
+  EV.ufo = { i, hx, hy, gx: hx, gy: hy + 170 - Math.max(0, gz(S.grid[i])), t: 0, dur: 24000, x: hx - 900, y: hy - 500 };
+}
+const PARADE = ['band', 'float', 'dance', 'balloon', 'float', 'band', 'float', 'dance', 'float', 'balloon', 'band'];
+function startParade() {
+  const path = roadRoute(30, true); if (!path) return false;
+  setClosed(path, 8, true);
+  EV.parade = { path, s: 0, sp: 0.00075, units: PARADE.map((k, j) => ({ k, col: ACC[(j * 3) % 8], col2: NEON[(j * 5 + 1) % 8], off: j * 0.62 })) };
+  return true;
+}
+function startMarathon() {
+  const path = roadRoute(64, true); if (!path) return false;
+  setClosed(path, 1, true);
+  const run = []; for (let k = 0; k < 80; k++) run.push({ s: -k * 0.06 - Math.random() * 0.6, sp: 0.0011 + Math.random() * 0.0009, lat: (Math.random() - 0.5) * 0.6, col: k % 7 === 0 ? '#f4f1ea' : ACC[k % 8], ph: Math.random() * 6 });
+  EV.marathon = { path, run, t: 0 };
+  return true;
+}
+function startMarket() {
+  let seed = -1; const peds = roadList.filter(i => S.grid[i].l === 3 && !S.grid[i].w);
+  const pool = peds.length ? peds : roadList.filter(i => S.grid[i].l === 0 && !S.grid[i].w && !S.grid[i].tn && !tramSet[i]);
+  if (!pool.length) return false;
+  let list = [];
+  for (let tr = 0; tr < 8 && list.length < 9; tr++) {   // the longest stretch of street among a few tries
+    seed = pick(pool); const kind = S.grid[seed].l, l = [seed], seen = new Set(l);
+    for (let h = 0; h < l.length && l.length < 9; h++) {
+      const x = l[h] % N, y = l[h] / N | 0;
+      for (const [dx, dy] of DIRS) { if (!inb(x + dx, y + dy)) continue; const j = idx(x + dx, y + dy), c = S.grid[j]; if (!seen.has(j) && c.t === 'r' && c.l === kind && !c.w && !c.tn && !tramSet[j]) { seen.add(j); l.push(j); } }
+    }
+    if (l.length > list.length) list = l;
+  }
+  for (const i of list) evSig[i] |= 2;
+  setClosed(list, 2, true);
+  EV.market = { list, t: 75000 }; sceneCheck = true;
+  return list.length;
+}
+function startShow() {   // fireworks launched from barges along the seafront
+  const sea = waterList.filter(i => S.grid[i].t === 'w' && shore[i] && DIRS.some(([dx, dy]) => { const n = at(i % N + dx * 2, (i / N | 0) + dy * 2); return n && !n.w; }));
+  if (!sea.length) return false;
+  EV.sites = [];
+  for (let k = 0; k < 40 && EV.sites.length < 4; k++) { const i = pick(sea), x = i % N, y = i / N | 0; if (EV.sites.every(j => Math.hypot(j % N - x, (j / N | 0) - y) > 7)) EV.sites.push(i); }
+  EV.show = 46000; EV.showT = 600;
+  return true;
+}
+function launchShell() {
+  const i = pick(EV.sites), x = i % N + (Math.random() - 0.5) * 0.5, y = (i / N | 0) + (Math.random() - 0.5) * 0.5, [wx, wy] = wpos(x, y, -3);
+  EV.shells.push({ x0: wx, y0: wy, x: wx, y: wy - 8, vx: (Math.random() - 0.5) * 0.03, vy: -(0.3 + Math.random() * 0.12), t: 0, top: 900 + Math.random() * 500 });
+}
+
+// ---- events --------------------------------------------------------------
+$('disaster').title = 'Unleash a disaster: fire, tornado, air raid, earthquake, flood, meteor, blackout or riot';
+const rare = () => Math.random() < 0.3;   // left to chance, the new disasters stay rare: the player unleashes them
+EVENTS.push(
+  { id: 'quake', w: 1, dis: 1, ok: () => stats.pop >= 300 && rare(), run() { const n = startQuake(); addEffect('Quake repairs', 6, { inc: 0.9 }); return `🌍 Earthquake! The ground shakes for long seconds: ${n} buildings damaged or lost`; } },
+  { id: 'flood', w: 1, dis: 1, ok: () => stats.pop >= 200 && rare(), run() { const l = startFlood(); addEffect('Flood clean-up', 5, { inc: 0.92 }); return `🌊 A storm surge floods the low waterfront: ${l.length} lots under water until the sea recedes`; } },
+  { id: 'meteor', w: 1, dis: 1, ok: () => stats.pop >= 300 && !EV.meteor && rare(), run() { startMeteor(); addEffect('Meteor tourism', 12, { T: 1.2 }); return '☄️ A meteor streaks across the sky and slams into the city! Scientists and sightseers are on their way'; } },
+  { id: 'blackout', w: 1, dis: 1, ok: () => stats.pop >= 300 && !EV.dark && rare(), run() { startBlackout(); addEffect('Blackout', 3, { C: 0.9, inc: 0.95 }); return '⚡ Blackout! A substation fails: a whole district will stay dark tonight'; } },
+  { id: 'riot', w: 1, dis: 1, ok: () => stats.pop >= 800 && !EV.riot && rare(), run() { startRiot(); addEffect('Unrest', 6, { C: 0.8, T: 0.85, inc: 0.95 }); return '🚨 Riot downtown: smoke over the streets, shops shuttered and police everywhere'; } },
+  { id: 'ufo', w: 1, ok: () => nightLive > 0.5 && stats.pop >= 150 && !EV.ufo, run() { startUfo(); addEffect('UFO hunters', 8, { T: 1.25 }); return '🛸 A glowing saucer hovers over the city! Thousands film it before it zips away'; } },
+  { id: 'parade', w: 2, ok: () => stats.pop >= 300 && !EV.parade && roadList.length > 40, run() { if (!startParade()) return '🎉 The carnival committee could not agree on a route'; addEffect('Carnival', 3, { T: 1.25, C: 1.1 }); return '🎉 Carnival parade! Floats, bands and dancers wind through the streets'; } },
+  { id: 'aurora', w: 1, ok: () => EV.aurora <= 0 && stats.pop >= 100, run() { EV.aurora = DAY_MS * 2.6; EV.auroraDur = EV.aurora; addEffect('Aurora watchers', 6, { T: 1.2 }); return '🌌 Northern lights! Green and violet curtains will ripple over the night sky for a few nights'; } },
+  { id: 'heat', w: 1, ok: () => EV.heat <= 0 && stats.pop >= 100, run() { EV.heat = 70000; EV.heatDur = EV.heat; addEffect('Heatwave', 3, { T: 1.2, I: 0.9 }); return '🥵 Heatwave! The air shimmers over the streets and the beaches are packed'; } },
+  { id: 'show', w: 2, ok: () => stats.pop >= 300 && EV.show <= 0 && waterList.length > 30, run() { if (!startShow()) { fireworkShow(10); return '🎆 Fireworks light up the sky'; } const m = 150 + stats.pop * 0.5 | 0; S.money += m; addEffect('Fireworks festival', 3, { T: 1.3 }); return `🎆 Fireworks festival: barges in the bay launch a show over the water ($${m.toLocaleString()} from the crowds)`; } },
+  { id: 'market', w: 2, ok: () => stats.pop >= 200 && !EV.market, run() { if (!startMarket()) return '🧺 The market traders could not find a street'; addEffect('Street market', 3, { C: 1.15 }); return '🧺 A street market sets up its stalls: food, flowers and bric-a-brac under striped awnings'; } },
+  { id: 'marathon', w: 1, ok: () => stats.pop >= 800 && !EV.marathon && roadList.length > 80, run() { if (!startMarathon()) return '🏃 The marathon is called off: no route long enough'; const m = 300 + stats.pop * 0.3 | 0; S.money += m; addEffect('Marathon', 2, { T: 1.2 }); return `🏃 City marathon! Runners stream through closed streets and the city banks $${m.toLocaleString()}`; } },
+);
+const evById = id => EVENTS.find(e => e.id === id);
+function resetEvents() {
+  for (const k of ['flood', 'meteor', 'riot', 'ufo', 'parade', 'marathon', 'market']) EV[k] = null;
+  EV.quake = EV.dark = EV.aurora = EV.heat = EV.show = EV.flash = 0; EV.qq = []; EV.dust = []; EV.crater = []; EV.shells = []; EV.refl = []; EV.darkList = [];
+  evSig.fill(0); closed.fill(0); floodMap.fill(0); riotMap.fill(0); EV.closedN = 0; canvas.style.transform = ''; EV.shaking = false;
+}
+
+// ---- every frame ---------------------------------------------------------
+function updateEvents2(dt) {
+  let changed = false;
+  if (EV.quake > 0) {
+    EV.quake -= dt; EV.qt += dt;
+    for (let k = EV.qq.length - 1; k >= 0; k--) { const q = EV.qq[k]; if (q.t > EV.qt) continue; EV.qq.splice(k, 1); const c = S.grid[q.i]; if (q.lost) ruin(q.i); else if (ZONE[c.t] && c.l) c.d = 1; puff(q.i, q.lost ? 6 : 3); changed = true; }
+    const a = 7 * Math.min(1, EV.quake / 900, EV.qt / 300);
+    canvas.style.transform = `translate(${((Math.random() - 0.5) * 2 * a).toFixed(1)}px,${((Math.random() - 0.5) * 1.2 * a).toFixed(1)}px)`; EV.shaking = true;
+  } else if (EV.shaking) { canvas.style.transform = ''; EV.shaking = false; for (const q of EV.qq) { const c = S.grid[q.i]; if (q.lost) ruin(q.i); else if (ZONE[c.t] && c.l) c.d = 1; } EV.qq = []; changed = true; }
+  for (let k = EV.dust.length - 1; k >= 0; k--) { const p = EV.dust[k]; p.life -= dt / 2600; p.x += p.vx * dt; p.y -= dt * 0.006; p.r += dt * 0.006; if (p.life <= 0) { EV.dust[k] = EV.dust[EV.dust.length - 1]; EV.dust.pop(); } }
+  const f = EV.flood;
+  if (f) {
+    f.t += dt; const lv = floodLv();
+    if (!f.hit && f.t > 7500) { f.hit = true; for (const i of f.list) { const c = S.grid[i]; if (ZONE[c.t] && c.l && Math.random() < 0.6) c.d = 1; } changed = true; }
+    const shut = lv > 0.3; if (shut !== !!f.shut) { f.shut = shut; setClosed(f.roads, 4, shut); }
+    if (f.t >= f.dur) { setClosed(f.roads, 4, false); floodMap.fill(0); EV.flood = null; }
+  }
+  const m = EV.meteor;
+  if (m) { m.t += dt; if (!m.hit && m.t >= m.dur) meteorImpact(m); if (m.t > m.dur + 1500) EV.meteor = null; }
+  for (let k = EV.crater.length - 1; k >= 0; k--) if ((EV.crater[k].life -= dt) <= 0) EV.crater.splice(k, 1);
+  if (EV.dark > 0 && (EV.dark -= dt) <= 0) { for (const i of EV.darkList) evSig[i] &= ~1; EV.darkList = []; sceneCheck = true; }
+  if (EV.riot && (EV.riot.t -= dt) <= 0) { EV.riot = null; riotMap.fill(0); }
+  if (EV.ufo && (EV.ufo.t += dt) >= EV.ufo.dur) EV.ufo = null;
+  const pa = EV.parade;
+  if (pa) { pa.s += dt * pa.sp; if (pa.s - pa.units[pa.units.length - 1].off > pa.path.length) { setClosed(pa.path, 8, false); EV.parade = null; } }
+  const ma = EV.marathon;
+  if (ma) {
+    ma.t += dt; const end = ma.path.length - 1;
+    for (const r of ma.run) r.s += dt * r.sp * (0.92 + 0.08 * Math.sin(now / 900 + r.ph));
+    ma.run = ma.run.filter(r => r.s < end + 0.3);
+    if (!ma.run.length) { setClosed(ma.path, 1, false); EV.marathon = null; }
+  }
+  if (EV.market && (EV.market.t -= dt) <= 0) { for (const i of EV.market.list) evSig[i] &= ~2; setClosed(EV.market.list, 2, false); EV.market = null; sceneCheck = true; }
+  if (EV.aurora > 0) EV.aurora -= dt;
+  if (EV.heat > 0) EV.heat -= dt;
+  if (EV.show > 0) {
+    EV.show -= dt; EV.showT -= dt;
+    if (EV.showT <= 0 && EV.show > 2500) { const n = EV.show < 9000 ? 3 : 1; for (let k = 0; k < n; k++) launchShell(); EV.showT = EV.show < 9000 ? 200 + Math.random() * 160 : 260 + Math.random() * 420; }
+  }
+  for (let k = EV.shells.length - 1; k >= 0; k--) {
+    const s = EV.shells[k]; s.t += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 0.00016 * dt;
+    if (s.t >= s.top) { burst(s.x, s.y); const col = fw[fw.length - 2].col; burst(s.x, s.y); EV.refl.push({ x: s.x0 + (s.x - s.x0) * 0.3, y: s.y0, col, life: 1 }, { x: s.x, y: s.y, col, life: 1, pop: 1 }); EV.shells.splice(k, 1); }
+  }
+  for (let k = EV.refl.length - 1; k >= 0; k--) if ((EV.refl[k].life -= dt / 1500) <= 0) EV.refl.splice(k, 1);
+  if (EV.flash > 0) EV.flash = Math.max(0, EV.flash - dt / 700);
+  matchNight();
+  if (changed) wreck();
+  // marchers and runners, sorted into the tiles that draw them (closer up, so buildings in front hide them)
+  for (const i of evTouched) evB[i] = null; evTouched.length = 0;
+  const add = (x, y, e) => { const bx = Math.round(x), by = Math.round(y); if (!inb(bx, by)) return; const i = idx(bx, by); if (!evB[i]) { evB[i] = []; evTouched.push(i); } evB[i].push(e); };
+  if (pa) for (const u of pa.units) { const s = pa.s - u.off; if (s < 0 || s > pa.path.length - 1) continue; const p = along(pa.path, s); add(p[0], p[1], [u.k, p[0], p[1], p[2], p[3], 0, u]); }
+  if (ma) for (const r of ma.run) { if (r.s < 0) continue; const p = along(ma.path, r.s); add(p[0], p[1], ['run', p[0], p[1], p[2], p[3], r.lat, r]); }
+  EV.live = !!(EV.flood || EV.crater.length || EV.riot || EV.heat > 0 || evTouched.length || EV.market || EV.marathon);
+}
+
+// ---- monthly: rebuilding sites, lots growing back, monument quarters --------
+function craneAt(i) {   // one crane for a lone site, about one in five across a big one
+  const x = i % N, y = i / N | 0; if ((x + 2 * y) % 5 === 0) return true;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const n = (dx || dy) && at(x + dx, y + dy); if (n && n.sc) return false; }
+  return true;
+}
+function eventsMonth() {
+  let ch = false; const cr = [];
+  for (let i = 0; i < M; i++) {
+    const c = S.grid[i]; let st = 0;
+    if (c.sc && ZONE[c.t]) {
+      const a = (c.rs != null ? c.rs : c.sc - 8) + 3;   // the rubble is cleared first, then the site goes up
+      if (S.tick >= c.sc - 1 && c.pl) { const tg = Math.min(c.pl, levelCap(i, c)); c.sc = 0; c.l = Math.max(1, Math.ceil(tg / 2)); ch = true; }
+      else if (S.tick >= a) { st = 1 + Math.min(6, Math.floor((S.tick - a) / Math.max(1, c.sc - 1 - a) * 7)); if (cr.length < 24 && craneAt(i)) cr.push(i); }
+    } else if (c.pl) {   // a rebuilt lot grows back to what stood there, a floor or two at a time
+      const tg = ZONE[c.t] ? Math.min(c.pl, levelCap(i, c)) : 0;
+      if (c.l < tg && access[i] && !c.d) { if (Math.random() < 0.4) { c.l++; ch = true; } } else { delete c.pl; delete c.rs; }
+    }
+    const ns = (evSig[i] & 3) | (st << 2); if (ns !== evSig[i]) evSig[i] = ns;
+  }
+  EV.cranes = cr;
+  for (const [j, q] of EV.qsrc) for (let k = 0; k < 3; k++) {   // monuments shape what grows around them
+    const x = j % N + (Math.random() * 13 | 0) - 6, y = (j / N | 0) + (Math.random() * 13 | 0) - 6; if (!inb(x, y)) continue;
+    const i = idx(x, y), c = S.grid[i]; if (!ZONE[c.t] || c.sc || c.d || !access[i]) continue;
+    const fav = q === 'old' ? 'H' : 'T';
+    if (c.t === fav || (q === 'arts' && c.t === 'E')) { if (c.l && c.l < levelCap(i, c) && Math.random() < 0.3) { c.l++; ch = true; } }
+    else if ((c.t === 'R' || c.t === 'C') && c.l <= 1 && Math.random() < 0.07) { c.t = fav; c.l = 1; ch = true; }
+  }
+  if (ch) { computeStats(); sceneCheck = true; }
+}
+function computeQuarters() {   // arts quarter (opera, botanical garden, university), old town (castle), fairground (Ferris wheel)
+  artsMap.fill(0); oldMap.fill(0); funMap.fill(0); EV.qsrc = []; EV.stadia = [];
+  for (let i = 0; i < M; i++) {
+    const c = S.grid[i];
+    if (c.t === 'S' && !c.l) EV.stadia.push(i);
+    const q = c.t === 'L' ? MONU[c.v % MONU.length].q : c.t === 'E' && c.l >= 4 ? 'arts' : null;
+    if (!q) continue;
+    EV.qsrc.push([i, q]); nearTiles(i, 6, j => { (q === 'arts' ? artsMap : q === 'old' ? oldMap : funMap)[j] = 1; });
+  }
+}
+function quarterNote(i, t) {
+  if (artsMap[i] && (t === 'T' || t === 'E' || t === 'C' || t === 'R')) return '<br>🎭 Arts quarter: galleries, theatres and students gather here';
+  if (oldMap[i] && (t === 'H' || t === 'R' || t === 'C')) return '<br>🏰 Castle quarter: old-town houses and visitors are drawn here';
+  if (funMap[i] && (t === 'T' || t === 'C')) return '<br>🎡 Fairground: leisure grows faster near the big wheel';
+  return '';
+}
+const monuNote = v => { const m = MONU[v % MONU.length]; return m.note ? '<br>' + m.note : ''; };
+function ruinNote(c) {
+  const a = (c.rs != null ? c.rs : c.sc - 8) + 3;
+  return S.tick < a ? '<b>Ruins</b> · crews are clearing the rubble' : `<b>Rebuilding</b> · cranes are up, ${Math.min(99, Math.round((S.tick - a) / Math.max(1, c.sc - 1 - a) * 100))}% done`;
+}
+function monuPick(again) {   // the monument tool: each click on it offers the next design
+  if (again) S.monu = (S.monu || 0) + 1;
+  const m = MONU[(S.monu || 0) % MONU.length];
+  toast(`Next monument: ${m.name}${m.hill ? ' (can stand on the mountain tops)' : ''} · click Monument again for another`, 3200);
+}
+const nextMonuHill = () => !!MONU[(S.monu || 0) % MONU.length].hill;
+
+// ---- stadium match nights ------------------------------------------------
+function matchOn(k) { const n = Math.floor(clock / DAY_MS); return EV.matchForce || ((n * 9301 + k * 49297 + 7) % 233280) / 233280 < 0.45; }
+function matchNight() {
+  if (!EV.stadia.length || nightLive < 0.6 || nightTarget() < 0.6) return;
+  const n = Math.floor(clock / DAY_MS); if (n === EV.lastMatch) return;
+  EV.lastMatch = n;
+  const on = EV.stadia.filter((i, k) => matchOn(k));
+  if (on.length && S.tick > 2) { S.money += 120 * on.length; news(`⚽ Match night at the ${STADIUM[S.grid[on[0]].v % STADIUM.length]}: floodlights on and a roaring crowd`); }
+}
+function drawMatches() {
+  if (nightLive < 0.3) return;
+  EV.stadia.forEach((i, k) => {
+    if (!matchOn(k)) return;
+    const ax = i % N, ay = i / N | 0, c = S.grid[i], z = Math.max(0, gz(c)), a = nightLive, [cx, cy] = wpos(ax + 0.5, ay + 0.5, z);
+    drawGlow(cx, cy - 8, 120, 62, 'rgba(225,245,255,.9)', 0.45 * a);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [mx, my] of [[-0.6, -0.6], [1.6, -0.6], [1.6, 1.6], [-0.6, 1.6]]) {
+      const [bx, by] = wpos(ax + mx, ay + my, z), hx = bx, hy = by - 92;
+      ctx.globalAlpha = 0.09 * a; ctx.fillStyle = '#eaf6ff';
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(cx + (bx - cx) * 0.15 - 24, cy); ctx.lineTo(cx + (bx - cx) * 0.15 + 24, cy); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+      drawGlow(hx, hy, 26, 20, 'rgba(240,250,255,.95)', a);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    for (const [mx, my] of [[-0.6, -0.6], [1.6, -0.6], [1.6, 1.6], [-0.6, 1.6]]) {
+      const [bx, by] = wpos(ax + mx, ay + my, z);
+      ln(K('#59606b'), 1.4, [bx, by], [bx, by - 88]); ctx.fillStyle = '#fbfdff'; ctx.fillRect(bx - 5, by - 95, 10, 5);
+    }
+    for (let j = 0; j < 14; j++) {   // camera flashes in the stands
+      const u = (j * 0.618 + Math.floor(now / 140) * 0.37 + k) % 1, an = u * 6.283;
+      if ((j * 31 + Math.floor(now / 90)) % 7) continue;
+      circle('#ffffff', cx + Math.cos(an) * 48, cy - 10 + Math.sin(an) * 22, 1.1);
+    }
+  });
+}
+
+// ---- drawing: per tile (painter's order) ---------------------------------
+function drawEvTile(x, y, c, i, z, sl) {
+  const s = evSig[i];
+  if (s & 2) marketTile(x, y, i, z);
+  if ((s & 28) && c.sc) buildSite(c, i, z, s >> 2 & 7);
+  if (STATIC) return;
+  for (const cr of EV.crater) if (cr.i === i) craterAt(OX, OY - Math.max(0, gz(c)), cr.life);
+  if (riotMap[i] && EV.riot) riotTile(i, z);
+  if (EV.heat > 0 && beach[i] && c.t === 'g' && !LOD) beachCrowd(i, z);
+  const m = EV.marathon; if (m && (i === m.path[0] || i === m.path[m.path.length - 1])) archAt(x, y, z, m, i === m.path[0]);
+  const b = evB[i]; if (!b) return;
+  SLP = sl;
+  for (const e of b) {
+    const [k, ux, uy, dx, dy, lat, u] = e, lx = ux - x - dy * lat, ly = uy - y + dx * lat, d = [dx || 0, dy || (dx ? 0 : 1)];
+    if (k === 'run') {
+      const p = pj(lx, ly, z), sw = Math.sin(now / 70 + u.ph) * 1.1;
+      ln(K('#3a3f47'), 0.6, [p[0], p[1] - 1.6], [p[0] - sw, p[1]]); ln(K('#3a3f47'), 0.6, [p[0], p[1] - 1.6], [p[0] + sw, p[1]]);
+      ctx.fillStyle = K(u.col); ctx.fillRect(p[0] - 0.7, p[1] - 3.9, 1.4, 2.4); circle(K('#e8c9a8'), p[0], p[1] - 4.6, 0.75);
+    } else paradeUnit(k, lx, ly, d, z, u);
+  }
+  SLP = null;
+}
+function paradeUnit(k, lx, ly, d, z, u) {
+  const bob = Math.abs(Math.sin(now / 160 + u.off * 3)) * 0.8;
+  if (k === 'float') {
+    obox(lx, ly, d, -0.17, 0.17, -0.1, 0.1, 0.6, 4.2, u.col, u.col2);
+    obox(lx, ly, d, -0.07, 0.07, -0.06, 0.06, 4.2, 9 + bob, '#fbf7ee', u.col2);
+    const t = opt(lx, ly, d, 0, 14 + bob); circle(K(u.col2), t[0], t[1], 4.2); circle(K('#fbf7ee'), t[0] - 1.2, t[1] - 1, 1.2);
+    for (let j = 0; j < 8; j++) { const a = now / 400 + j * 0.8 + u.off, p = opt(lx, ly, d, Math.sin(a) * 0.18, 6 + ((now / 30 + j * 9) % 18)); ctx.fillStyle = NEON[j % 8]; ctx.fillRect(p[0] + Math.cos(a * 1.7) * 6, p[1], 1.2, 1.2); }
+    if (nightLive > 0.3) { const g = opt(lx, ly, d, 0, 6); drawGlow(g[0], g[1], 22, 14, NEON[u.off * 3 % 8 | 0], 0.6 * nightLive); }
+  } else if (k === 'balloon') {
+    const p = opt(lx, ly, d, 0, 26 + bob * 2);
+    for (const o of [-0.12, 0.12]) { const h = opt(lx, ly, d, o, 0); person(h[0], h[1], K('#3b8fd9')); ln('rgba(60,60,60,.6)', 0.4, [h[0], h[1] - 4], [p[0], p[1] + 5]); }
+    ctx.fillStyle = K(u.col2); ctx.beginPath(); ctx.ellipse(p[0], p[1], 7, 9, 0, 0, 6.3); ctx.fill();
+    circle(K(u.col), p[0], p[1] - 9, 4.5); circle(K('#ffffff'), p[0] - 1.5, p[1] - 10, 0.9); circle(K('#ffffff'), p[0] + 1.5, p[1] - 10, 0.9);
+  } else {
+    for (let r = 0; r < 3; r++) for (const o of [-0.1, 0, 0.1]) {
+      const p = opt(lx - d[1] * o, ly + d[0] * o, d, -r * 0.09, 0), h = k === 'band' ? 1 : 1 + bob * 0.15;
+      person(p[0], p[1] - (k === 'dance' ? bob : 0), K(k === 'band' ? u.col : NEON[(r * 3 + (o * 10 | 0) + 8) % 8]), h);
+      if (k === 'band') { ctx.fillStyle = K('#f4f1ea'); ctx.fillRect(p[0] - 0.8, p[1] - 5.8, 1.6, 0.9); }
+    }
+  }
+}
+function archAt(x, y, z, m, start) {
+  SLP = null; const p = m.path, j = start ? p[1] : p[p.length - 2], alongX = j % N !== x;
+  const a = alongX ? pj(0, -0.45, z) : pj(-0.45, 0, z), b = alongX ? pj(0, 0.45, z) : pj(0.45, 0, z), col = start ? '#d9534f' : '#3aa58a';
+  ln(K(col), 2.4, a, [a[0], a[1] - 16]); ln(K(col), 2.4, b, [b[0], b[1] - 16]);
+  quad(K(col), [a[0], a[1] - 19], [b[0], b[1] - 19], [b[0], b[1] - 14], [a[0], a[1] - 14]);
+  ctx.fillStyle = 'rgba(255,255,255,.85)'; for (let k = 1; k < 6; k++) { const t = k / 6; ctx.fillRect(a[0] + (b[0] - a[0]) * t - 0.8, a[1] + (b[1] - a[1]) * t - 17.4, 1.6, 2); }
+}
+function marketTile(x, y, i, z) {
+  SLP = null; const alongX = isRoad(x + 1, y) || isRoad(x - 1, y);
+  for (let k = 0; k < 4; k++) {
+    const side = k % 2 ? 1 : -1, a = -0.22 + (k >> 1) * 0.36, sx = alongX ? a : side * 0.3, sy = alongX ? side * 0.3 : a, col = ACC[(i + k * 3) % 8];
+    prism(sx - 0.1, sy - 0.08, sx + 0.1, sy + 0.08, z, z + 3, '#a07a52', '#c9a27a');
+    for (let g = 0; g < 4; g++) { const p = pj(sx - 0.07 + g * 0.045, sy, z + 3.4); circle(K(['#e0a030', '#d9534f', '#6dbb5a', '#f2d5c4'][(g + k) % 4]), p[0], p[1], 0.9); }
+    for (const px of [-0.09, 0.09]) for (const py of [-0.07, 0.07]) ln(K('#7a5a3a'), 0.5, pj(sx + px, sy + py, z), pj(sx + px, sy + py, z + 7));
+    const n = 4, w = 0.22 / n;
+    for (let j = 0; j < n; j++) {
+      const u = sx - 0.11 + j * w, cc = K(j % 2 ? '#fbf7ee' : col), v0 = sy - 0.1, v1 = sy + 0.1;
+      if (alongX) quad(cc, pj(u, v0, z + 8), pj(u + w, v0, z + 8), pj(u + w, v1, z + 6.5), pj(u, v1, z + 6.5));
+      else { const u2 = sy - 0.11 + j * w; quad(cc, pj(sx - 0.1, u2, z + 8), pj(sx - 0.1, u2 + w, z + 8), pj(sx + 0.1, u2 + w, z + 6.5), pj(sx + 0.1, u2, z + 6.5)); }
+    }
+  }
+  if (nightLive > 0.3) {
+    for (let k = 0; k < 7; k++) { const t = k / 6, p = alongX ? pj(-0.45 + t * 0.9, 0, z + 9 - Math.sin(t * 3.14) * 1.5) : pj(0, -0.45 + t * 0.9, z + 9 - Math.sin(t * 3.14) * 1.5); circle('#ffe9a8', p[0], p[1], 0.8); }
+    const p = pj(0, 0, z + 5); drawGlow(p[0], p[1], 34, 18, 'rgba(255,220,150,.9)', 0.55 * nightLive);
+  }
+  if (!STATIC && !LOD) for (let j = 0; j < 5; j++) {   // shoppers
+    const h = (i * 13 + j * 7) % 11, u = Math.sin(now / (2400 + h * 160) + h) * 0.36, v = ((h * 3 + j * 5) % 7) / 7 * 0.24 - 0.12;
+    const p = alongX ? pj(u, v, z) : pj(v, u, z); person(p[0], p[1], K(ACC[(h + j) % 8]));
+  }
+}
+function buildSite(c, i, z, st) {   // a building going up again: concrete frame, scaffolding, and a tower crane on the bigger lots
+  SLP = null;
+  const pl = c.pl || 2, fh = 6, fl = Math.max(1, Math.round(st / 7 * (1.5 + pl * 1.5))), top = z + fl * fh;
+  tq(K('#b3a58c'), -0.44, -0.44, 0.44, 0.44, z + 0.2);
+  prism(-0.1, -0.1, 0.06, 0.06, z, top + 3, '#aaa59a');
+  for (const [px, py] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3], [0, 0.3], [0.3, 0]]) prism(px - 0.025, py - 0.025, px + 0.025, py + 0.025, z, top - 1, '#c9c5bb');
+  for (let f = 1; f <= fl; f++) prism(-0.34, -0.34, 0.34, 0.34, z + f * fh - 1.2, z + f * fh, '#bdb8ae', '#d6d1c4');
+  const pole = K('#8b929c'), plank = K('#c8a070');
+  for (const [px, py] of [[-0.39, 0.39], [0, 0.39], [0.39, 0.39], [0.39, 0], [0.39, -0.39]]) ln(pole, 0.7, pj(px, py, z), pj(px, py, top + 4));
+  for (let f = 1; f <= fl; f++) { ln(plank, 1.1, pj(-0.39, 0.39, z + f * fh), pj(0.39, 0.39, z + f * fh)); ln(plank, 1.1, pj(0.39, 0.39, z + f * fh), pj(0.39, -0.39, z + f * fh)); }
+  ctx.globalAlpha = 0.32; lf('#2f8a55', -0.39, 0.39, 0.39, z + Math.max(fh, top - z - 2 * fh), top + 4); ctx.globalAlpha = 1;
+  prism(-0.44, 0.3, -0.3, 0.44, z, z + 2, '#9a7a52'); prism(0.32, -0.44, 0.44, -0.34, z, z + 2.4, '#8b929c');
+  if (!STATIC) {
+    if (craneAt(i)) crane(i, z, top);
+    if (nightLive > 0.3) { const p = pj(0, 0, z + 4); drawGlow(p[0], p[1], 30, 16, 'rgba(255,236,190,.9)', 0.5 * nightLive); }
+  }
+}
+function crane(i, z, top) {
+  const ph = (i * 0.37) % 6.283, a = ph + Math.sin(now / 9000 + ph) * 1.3, H = top + 30, bx = -0.38, by = -0.38, y = K('#e0a030');
+  const b0 = pj(bx, by, z), b1 = pj(bx, by, H);
+  ctx.strokeStyle = y; ctx.lineWidth = 0.6; ctx.beginPath();
+  for (let h = z; h < H; h += 4) { ctx.moveTo(b0[0] - 1.6, b0[1] - (h - z)); ctx.lineTo(b0[0] + 1.6, b0[1] - (h - z) - 4); }
+  ctx.stroke(); ln(y, 0.8, [b0[0] - 1.6, b0[1]], [b1[0] - 1.6, b1[1]]); ln(y, 0.8, [b0[0] + 1.6, b0[1]], [b1[0] + 1.6, b1[1]]);
+  const ca = Math.cos(a), sa = Math.sin(a), e = pj(bx + ca * 1.05, by + sa * 1.05, H), w = pj(bx - ca * 0.36, by - sa * 0.36, H), ap = pj(bx, by, H + 9);
+  ln(y, 1.5, w, e); ln(K('#8b929c'), 0.4, ap, e); ln(K('#8b929c'), 0.4, ap, w); ln(y, 1, b1, ap);
+  ctx.fillStyle = K('#59606b'); ctx.fillRect(w[0] - 2.5, w[1] - 1, 5, 4);
+  ctx.fillStyle = K('#f4f1ea'); ctx.fillRect(b1[0] - 2, b1[1] - 1, 4, 3.2);
+  const tr = pj(bx + ca * (0.45 + 0.3 * Math.sin(now / 5000 + ph)), by + sa * (0.45 + 0.3 * Math.sin(now / 5000 + ph)), H), hz = 12 + 8 * Math.sin(now / 3700 + ph);
+  ln(K('#2b3442'), 0.4, tr, [tr[0], tr[1] + H - top - hz + 4]); ctx.fillStyle = K('#8b929c'); ctx.fillRect(tr[0] - 2, tr[1] + H - top - hz + 4, 4, 2);
+  if (Math.floor(now / 700 + i) % 2) { circle('#ff3b30', ap[0], ap[1], 1.1); if (nightLive > 0.3) drawGlow(ap[0], ap[1], 9, 9, 'rgba(255,60,48,.9)', nightLive); }
+}
+function floodTile(c, i) {
+  const lv = floodLv(); if (lv <= 0) return;
+  SLP = null; const z = -3 + lv * 7;
+  ctx.globalAlpha = Math.min(0.9, lv * 1.8); tq(K(SEA, 0.93), -0.51, -0.51, 0.51, 0.51, z);
+  const t = now / 700 + i; ctx.globalAlpha *= 0.5; const p = pj(Math.sin(t) * 0.2, Math.cos(t * 0.7) * 0.2, z);
+  ln('rgba(255,255,255,.7)', 0.8, [p[0] - 5, p[1]], [p[0] + 5, p[1]]); ctx.globalAlpha = 1;
+}
+function craterAt(px, py, life) {
+  const a = Math.min(1, life / 6000);
+  ctx.globalAlpha = a; ctx.fillStyle = '#3d3832'; ctx.beginPath(); ctx.ellipse(px, py, 46, 22, 0, 0, 6.3); ctx.fill();
+  ctx.fillStyle = '#26221e'; ctx.beginPath(); ctx.ellipse(px, py + 2, 26, 12, 0, 0, 6.3); ctx.fill();
+  ctx.globalAlpha = 1;
+  if (life > 25000) drawGlow(px, py, 30, 15, 'rgba(255,120,40,.9)', 0.5 * (life - 25000) / 20000);
+  for (let k = 0; k < 3; k++) { const u = (now / 2600 + k / 3) % 1; circle(`rgba(70,64,58,${(0.35 * (1 - u) * a).toFixed(2)})`, px + u * 10, py - u * 40, 4 + u * 8); }
+}
+function riotTile(i, z) {   // in the tile: police cars and the crowd (smoke and flashing lights go over everything: riotSky)
+  const f = riotMap[i];
+  if (f & 1) {
+    const d = isRoad(i % N + 1, i / N | 0) || isRoad(i % N - 1, i / N | 0) ? [1, 0] : [0, 1];
+    obox(0.05, 0.12, d, -0.07, 0.07, -0.04, 0.04, 0.4, 2.4, '#f4f6f8'); obox(0.05, 0.12, d, -0.07, 0.07, -0.042, 0.042, 1, 1.7, '#2d5fa8');
+    obox(0.05, 0.12, d, -0.03, 0.03, -0.03, 0.03, 2.4, 3.6, '#2b3442');
+    const p = pj(0.05, 0.12, z + 4.2); circle(Math.floor(now / 160 + i) % 2 ? '#ff3b30' : '#3b6bff', p[0], p[1], 1.2);
+  }
+  if ((f & 4) && !LOD) for (let j = 0; j < 9; j++) {
+    const h = (i * 7 + j * 5) % 13, u = Math.sin(now / (900 + h * 90) + h) * 0.3, v = ((h * 5 + j * 3) % 9) / 9 * 0.6 - 0.3, p = pj(u, v, z);
+    person(p[0], p[1] - Math.abs(Math.sin(now / 200 + h)) * 0.8, K(['#39424e', '#59606b', '#7a5a3a', '#2b3442'][j % 4]));
+  }
+}
+function riotSky() {
+  const R = EV.riot, fade = Math.min(1, R.t / 3000), sm = nightLive > 0.5 ? '110,112,124' : '58,54,52';
+  for (const i of R.smoke) {
+    const x = i % N, y = i / N | 0, [px, py0] = wpos(x, y, Math.max(0, gz(S.grid[i]))), py = py0 - objTop[i] * 0.45;
+    for (let k = 0; k < 9; k++) { const u = (now / 3400 + k / 9 + i * 0.37) % 1; circle(`rgba(${sm},${(0.62 * (1 - u * u) * fade).toFixed(2)})`, px + Math.sin(i + k * 2.1) * 6 + u * 34, py - u * 130, 6 + u * 20); }
+  }
+  for (const i of R.cops) {
+    const x = i % N, y = i / N | 0, [px, py] = wpos(x, y, Math.max(0, gz(S.grid[i])) + 4), on = Math.floor(now / 160 + i) % 2;
+    drawGlow(px, py, 40, 24, on ? 'rgba(255,50,40,.9)' : 'rgba(50,90,255,.9)', (0.6 + 0.4 * nightLive) * fade);
+    if (LOD) circle(on ? '#ff3b30' : '#3b6bff', px, py, 2);
+  }
+}
+function beachCrowd(i, z) {
+  SLP = null;
+  for (let k = 0; k < 3; k++) {
+    const h = (i * 11 + k * 17) % 19, x = (h % 7) / 7 * 0.7 - 0.35, y = ((h * 3) % 7) / 7 * 0.7 - 0.35;
+    if (k < 2) { const p = pj(x, y, z + 3.4); ctx.fillStyle = K(ACC[(h + k) % 8]); ctx.beginPath(); ctx.ellipse(p[0], p[1], 3.4, 1.6, 0, Math.PI, 2 * Math.PI); ctx.fill(); ln(K('#6b6257'), 0.5, p, pj(x, y, z)); }
+    const q = pj(x + 0.08, y + 0.06, z); ctx.fillStyle = K(['#e8c9a8', '#c99a78', '#8a5a3a'][h % 3]); ctx.fillRect(q[0] - 1.6, q[1] - 0.8, 3.2, 1.2);
+    ctx.fillStyle = K(ACC[(h * 3 + k) % 8]); ctx.fillRect(q[0] + 2, q[1] - 0.9, 2.6, 1.4);
+  }
+}
+
+// ---- drawing: overlays (world space) -------------------------------------
+function drawEvents(dt) {
+  SLP = null;
+  drawMatches();
+  if (LOD) {   // far away the city is a cached picture: draw what moves over it
+    const lv = floodLv();
+    if (EV.flood && lv > 0) {
+      ctx.globalAlpha = Math.min(0.85, lv * 1.7); ctx.fillStyle = K(SEA, 0.93); ctx.beginPath();
+      for (const i of EV.flood.list) { const x = i % N, y = i / N | 0, [px, py] = wpos(x, y, -3 + lv * 7); ctx.moveTo(px - HW, py); ctx.lineTo(px, py - HH); ctx.lineTo(px + HW, py); ctx.lineTo(px, py + HH); ctx.closePath(); }
+      ctx.fill(); ctx.globalAlpha = 1;
+    }
+    for (const cr of EV.crater) { const x = cr.i % N, y = cr.i / N | 0, [px, py] = wpos(x, y, Math.max(0, gz(S.grid[cr.i]))); craterAt(px, py, cr.life); }
+    for (const i of EV.cranes) { const c = S.grid[i]; if (!c.sc) continue; const x = i % N, y = i / N | 0; OX = (x - y) * HW; OY = (x + y) * HH; const z = Math.max(0, gz(c)), st = evSig[i] >> 2 & 7; if (st) crane(i, z, z + Math.max(1, Math.round(st / 7 * (1.5 + (c.pl || 2) * 1.5))) * 6); }
+    for (const i of evTouched) for (const e of evB[i]) { const [px, py] = wpos(e[1] - e[4] * e[5], e[2] + e[3] * e[5], 2); ctx.fillStyle = e[0] === 'run' ? e[6].col : e[6].col2; ctx.fillRect(px - 1.5, py - 2, 3, 3); }
+  }
+  if (EV.riot) riotSky();
+  for (const p of EV.dust) circle(`rgba(${nightLive > 0.5 ? '90,84,80' : '168,150,124'},${(0.5 * p.life).toFixed(2)})`, p.x, p.y, p.r);
+  for (const r of EV.refl) {   // fireworks mirrored in the bay, and the flash of each shell in the sky
+    if (r.pop) { drawGlow(r.x, r.y, 90, 90, r.col, 0.5 * r.life * r.life * r.life); continue; }
+    drawGlow(r.x, r.y, 44, 10, r.col, 0.55 * r.life);
+    ctx.globalAlpha = 0.5 * r.life; ctx.fillStyle = r.col;
+    for (let k = 0; k < 6; k++) ctx.fillRect(r.x - 6 + Math.sin(now / 120 + k) * 4, r.y + k * 3, 12 - k * 1.5, 1);
+    ctx.globalAlpha = 1;
+  }
+  if (EV.show > 0) for (const i of EV.sites) {   // the barges
+    const x = i % N, y = i / N | 0; OX = (x - y) * HW; OY = (x + y) * HH;
+    prism(-0.22, -0.1, 0.22, 0.1, -3, 0, '#39424e', '#59606b'); for (const o of [-0.12, 0, 0.12]) prism(o - 0.025, -0.03, o + 0.025, 0.03, 0, 3, '#8b929c');
+    if (nightLive > 0.3) { const p = pj(0, 0, 1); drawGlow(p[0], p[1], 14, 6, 'rgba(255,200,120,.9)', 0.6 * nightLive); }
+  }
+  if (EV.shells.length) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const s of EV.shells) { ln('rgba(255,210,140,.55)', 1, [s.x, s.y], [s.x - s.vx * 60, s.y - s.vy * 60]); circle('#fff4d6', s.x, s.y, 1.3); }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  const m = EV.meteor;
+  if (m && !m.hit) {
+    const u = Math.pow(m.t / m.dur, 1.15), hx = m.sx + (m.tx - m.sx) * u, hy = m.sy + (m.ty - m.sy) * u, L = 260, n = Math.hypot(m.tx - m.sx, m.ty - m.sy), ux = (m.tx - m.sx) / n, uy = (m.ty - m.sy) / n;
+    const g = ctx.createLinearGradient(hx, hy, hx - ux * L, hy - uy * L);
+    g.addColorStop(0, 'rgba(255,250,220,.95)'); g.addColorStop(0.25, 'rgba(255,170,60,.7)'); g.addColorStop(1, 'rgba(255,90,30,0)');
+    ctx.strokeStyle = g; ctx.lineCap = 'round';
+    ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - ux * L, hy - uy * L); ctx.stroke();
+    ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - ux * L * 1.4, hy - uy * L * 1.4); ctx.stroke(); ctx.lineCap = 'butt';
+    drawGlow(hx, hy, 46, 46, 'rgba(255,200,110,.95)', 0.9); circle('#fffbe8', hx, hy, 4);
+    for (let k = 0; k < 6; k++) { const t = (now / 300 + k / 6) % 1; circle(`rgba(255,${150 + k * 15},60,${(0.8 * (1 - t)).toFixed(2)})`, hx - ux * t * 120 + Math.sin(k * 3) * 8 * t, hy - uy * t * 120 + Math.cos(k * 2) * 8 * t, 1.6); }
+  }
+  const U = EV.ufo; if (U) drawUfo(U);
+}
+function drawUfo(U) {
+  const t = U.t, a = Math.min(1, t / 3000), out = Math.max(0, (t - (U.dur - 3500)) / 3500);
+  let x = U.x + (U.hx - U.x) * (1 - Math.pow(1 - a, 3)), y = U.y + (U.hy - U.y) * (1 - Math.pow(1 - a, 3));
+  x += Math.sin(t / 2100) * 26 + out * out * 2600; y += Math.sin(t / 700) * 3 - out * out * 1400;
+  const beam = t > 4500 && t < U.dur - 5000 ? Math.min(1, (t - 4500) / 900, (U.dur - 5000 - t) / 900) : 0;
+  if (beam > 0) {
+    const gx = U.gx + Math.sin(t / 2100) * 26, gy = U.gy;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.22 * beam;
+    const g = ctx.createLinearGradient(x, y, x, gy); g.addColorStop(0, '#d9fff0'); g.addColorStop(1, 'rgba(120,255,200,.35)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - 7, y + 4); ctx.lineTo(x + 7, y + 4); ctx.lineTo(gx + 30, gy); ctx.lineTo(gx - 30, gy); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    drawGlow(gx, gy, 46, 22, 'rgba(160,255,210,.9)', 0.8 * beam);
+  }
+  drawGlow(x, y + 2, 40, 22, 'rgba(150,255,220,.9)', 0.35 + 0.4 * nightLive);
+  ctx.fillStyle = '#5d6673'; ctx.beginPath(); ctx.ellipse(x, y + 1.5, 11, 3.6, 0, 0, 6.3); ctx.fill();
+  ctx.fillStyle = '#c9d1db'; ctx.beginPath(); ctx.ellipse(x, y, 18, 4.6, 0, 0, 6.3); ctx.fill();
+  ctx.fillStyle = 'rgba(170,255,230,.85)'; ctx.beginPath(); ctx.ellipse(x, y - 3, 7, 6, 0, Math.PI, 2 * Math.PI); ctx.fill();
+  for (let k = 0; k < 8; k++) { const an = now / 300 + k * 0.785, cx = x + Math.cos(an) * 15, cy = y + Math.sin(an) * 3.4; if (Math.sin(an) < -0.2) continue; circle(NEON[(k + Math.floor(now / 250)) % 8], cx, cy + 0.5, 1.2); }
+}
+// ---- drawing: sky and screen ---------------------------------------------
+function drawSkyFx() {   // screen space, behind the city
+  if (EV.aurora <= 0 || nightLive < 0.15) return;
+  const f = nightLive * Math.min(1, EV.aurora / 9000, (EV.auroraDur - EV.aurora) / 6000), w = canvas.width, h = canvas.height, s = dpr;
+  ctx.globalCompositeOperation = 'lighter';
+  for (let b = 0; b < 3; b++) {
+    const base = h * (0.07 + b * 0.08), amp = h * 0.035, len = h * (0.26 - b * 0.05), top = x => base + Math.sin(x / (260 * s) + now / 5200 + b * 2) * amp + Math.sin(x / (97 * s) - now / 3100 + b) * amp * 0.35;
+    const g = ctx.createLinearGradient(0, base - amp, 0, base + amp + len);
+    g.addColorStop(0, 'rgba(190,90,255,0)'); g.addColorStop(0.2, `rgba(170,90,255,${(0.22 * f).toFixed(3)})`); g.addColorStop(0.45, `rgba(70,255,170,${(0.3 * f).toFixed(3)})`); g.addColorStop(1, 'rgba(30,255,140,0)');
+    ctx.fillStyle = g; ctx.beginPath();
+    for (let x = 0; x <= w + 40; x += 40) { const y = top(x); x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    for (let x = Math.ceil((w + 40) / 40) * 40; x >= 0; x -= 40) ctx.lineTo(x, top(x) + len);
+    ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 3 * s;
+    for (let k = 0; k < 26; k++) {   // vertical rays
+      const x = ((k * 0.618 + b * 0.31) % 1) * w + Math.sin(now / 2700 + k) * 30 * s, y = top(x), a = 0.12 * f * (0.5 + 0.5 * Math.sin(now / 900 + k * 1.7));
+      ctx.strokeStyle = `rgba(120,255,190,${a.toFixed(3)})`; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + len * 0.8); ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+function drawEventsScreen(dt) {
+  const w = canvas.width, h = canvas.height;
+  if (EV.heat <= 0 && EV.flash <= 0) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (EV.heat > 0) {
+    const f = Math.min(1, EV.heat / 5000, (EV.heatDur - EV.heat) / 4000) * (1 - nightLive * 0.7);
+    ctx.lineWidth = 5 * dpr;   // shimmer: pale wavering bands of hot air drifting up
+    for (let k = 0; k < 12; k++) {
+      const y0 = (1 - (k / 12 + now / 14000) % 1) * h, a = 0.045 * f * Math.sin(((k / 12 + now / 14000) % 1) * Math.PI);
+      ctx.strokeStyle = `rgba(255,236,210,${a.toFixed(3)})`; ctx.beginPath();
+      for (let x = 0; x <= w + 60; x += 60) { const y = y0 + Math.sin(x / (90 * dpr) + now / 300 + k) * 3 * dpr; x ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+    }
+    ctx.fillStyle = `rgba(255,150,60,${(0.16 * f).toFixed(3)})`; ctx.fillRect(0, 0, w, h);
+  }
+  if (EV.flash > 0) { ctx.fillStyle = `rgba(255,246,225,${(0.75 * EV.flash * EV.flash).toFixed(3)})`; ctx.fillRect(0, 0, w, h); }
 }
 
 // =====================================================================
@@ -4034,6 +4746,7 @@ function frame(t) {
   acc += dt * S.speed;
   while (acc >= TICK_MS) { acc -= TICK_MS; tick(); }
   updateCars(dt); updateBoats(dt); updateTrams(dt); updateMonos(dt); updateFlight(dt); updateDisasters(dt);
+  updateEvents2(dt);
   if (nightLive > 0.9 && stats.pop >= 300) { fwTimer -= dt; if (fwTimer <= 0) { fwTimer = 14000 + Math.random() * 20000; fireworkShow(2 + Math.random() * 4 | 0); } }
   draw(dt);
   requestAnimationFrame(frame);
@@ -4042,6 +4755,7 @@ function frame(t) {
 function start(fresh) {
   if (fresh || !load()) { newCity(Date.now() & 0xffffff); fresh = true; }
   cars = []; boats = []; trams = []; monos = []; flight.ph = 'wait'; storm = 0; fires.clear(); twister = null; raid = []; S.gond = S.gond || []; S.funi = S.funi || [];
+  resetEvents();
   computeStatic(); computeMaps(); computeStats(); refresh(); centerCamera();
   if (fresh) { autoPlan(Date.now()); S.speed = 1; save(); toast('The planners have laid out the streets. Sit back and watch the city grow: add monuments, trigger events.', 7000); }
 }
