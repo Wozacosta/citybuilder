@@ -4374,18 +4374,18 @@ function drawEvents(dt) {
   }
   const m = EV.meteor;
   if (m && !m.hit) {
-    const u = Math.pow(m.t / m.dur, 1.15), hx = m.sx + (m.tx - m.sx) * u, hy = m.sy + (m.ty - m.sy) * u, L = 260, n = Math.hypot(m.tx - m.sx, m.ty - m.sy), ux = (m.tx - m.sx) / n, uy = (m.ty - m.sy) / n;
+    const sk = clamp(0.7 / zoom, 1, 3), u = Math.pow(m.t / m.dur, 1.15), hx = m.sx + (m.tx - m.sx) * u, hy = m.sy + (m.ty - m.sy) * u, L = 260 * sk, n = Math.hypot(m.tx - m.sx, m.ty - m.sy), ux = (m.tx - m.sx) / n, uy = (m.ty - m.sy) / n;
     const g = ctx.createLinearGradient(hx, hy, hx - ux * L, hy - uy * L);
     g.addColorStop(0, 'rgba(255,250,220,.95)'); g.addColorStop(0.25, 'rgba(255,170,60,.7)'); g.addColorStop(1, 'rgba(255,90,30,0)');
     ctx.strokeStyle = g; ctx.lineCap = 'round';
-    ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - ux * L, hy - uy * L); ctx.stroke();
-    ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - ux * L * 1.4, hy - uy * L * 1.4); ctx.stroke(); ctx.lineCap = 'butt';
-    drawGlow(hx, hy, 46, 46, 'rgba(255,200,110,.95)', 0.9); circle('#fffbe8', hx, hy, 4);
+    ctx.lineWidth = 7 * sk; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - ux * L, hy - uy * L); ctx.stroke();
+    ctx.lineWidth = 2.5 * sk; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - ux * L * 1.4, hy - uy * L * 1.4); ctx.stroke(); ctx.lineCap = 'butt';
+    drawGlow(hx, hy, 46 * sk, 46 * sk, 'rgba(255,200,110,.95)', 0.9); circle('#fffbe8', hx, hy, 4 * sk);
     for (let k = 0; k < 6; k++) { const t = (now / 300 + k / 6) % 1; circle(`rgba(255,${150 + k * 15},60,${(0.8 * (1 - t)).toFixed(2)})`, hx - ux * t * 120 + Math.sin(k * 3) * 8 * t, hy - uy * t * 120 + Math.cos(k * 2) * 8 * t, 1.6); }
   }
-  const U = EV.ufo; if (U) drawUfo(U);
+  const U = EV.ufo; if (U) drawUfo(U, clamp(1 / zoom, 1, 3.5));
 }
-function drawUfo(U) {
+function drawUfo(U, sk) {
   const t = U.t, a = Math.min(1, t / 3000), out = Math.max(0, (t - (U.dur - 3500)) / 3500);
   let x = U.x + (U.hx - U.x) * (1 - Math.pow(1 - a, 3)), y = U.y + (U.hy - U.y) * (1 - Math.pow(1 - a, 3));
   x += Math.sin(t / 2100) * 26 + out * out * 2600; y += Math.sin(t / 700) * 3 - out * out * 1400;
@@ -4398,11 +4398,13 @@ function drawUfo(U) {
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     drawGlow(gx, gy, 46, 22, 'rgba(160,255,210,.9)', 0.8 * beam);
   }
+  ctx.save(); ctx.translate(x, y); ctx.scale(sk, sk); ctx.translate(-x, -y);   // seen from far away it is drawn larger
   drawGlow(x, y + 2, 40, 22, 'rgba(150,255,220,.9)', 0.35 + 0.4 * nightLive);
   ctx.fillStyle = '#5d6673'; ctx.beginPath(); ctx.ellipse(x, y + 1.5, 11, 3.6, 0, 0, 6.3); ctx.fill();
   ctx.fillStyle = '#c9d1db'; ctx.beginPath(); ctx.ellipse(x, y, 18, 4.6, 0, 0, 6.3); ctx.fill();
   ctx.fillStyle = 'rgba(170,255,230,.85)'; ctx.beginPath(); ctx.ellipse(x, y - 3, 7, 6, 0, Math.PI, 2 * Math.PI); ctx.fill();
   for (let k = 0; k < 8; k++) { const an = now / 300 + k * 0.785, cx = x + Math.cos(an) * 15, cy = y + Math.sin(an) * 3.4; if (Math.sin(an) < -0.2) continue; circle(NEON[(k + Math.floor(now / 250)) % 8], cx, cy + 0.5, 1.2); }
+  ctx.restore();
 }
 // ---- drawing: sky and screen ---------------------------------------------
 function drawSkyFx() {   // screen space, behind the city
