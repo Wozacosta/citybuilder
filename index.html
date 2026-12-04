@@ -72,7 +72,7 @@
     #tools button > span:nth-child(2), #tools small { display: none; }
     #info { display: none; }
     #stats { gap: 12px; padding: 8px 10px; right: 12px; top: 58px; }
-    #toast { top: 130px; }
+    #toast { top: 194px; }   /* below the two-row stats panel */
   }
 </style>
 <style>
@@ -205,7 +205,7 @@ window.BAKED = {"ss":2,"sizes":[[2048,2048],[2048,1880],[2048,1960],[2048,1880],
 //  constants
 // =====================================================================
 const N = 96, M = N * N, TW = 64, TH = 32, HW = 32, HH = 16, HS = 7, SS = 2;
-const SAVE_KEY = 'citybuilder-v7';
+const SAVE_KEY = 'citybuilder-v8';
 const TUNNEL_COST = 150;
 const TICK_MS = 1200, DAY_MS = 150000;
 const TOOLS = [
@@ -3569,7 +3569,7 @@ function draw(dt) {
       if (f < 0.5) { const q = path[k - 1], L = lanePos(a % N, a / N | 0, q === undefined ? d : st(q, a), d, f, 0); bucket(carB, a, ['tram', L[0], L[1], L[2], t.l]); }
       else { const q = path[k + 2], L = lanePos(b % N, b / N | 0, d, q === undefined ? d : st(b, q), f - 1, 0); bucket(carB, b, ['tram', L[0], L[1], L[2], t.l]); }
     }
-    bucketMonos(); bucketCables(); bucketFuni();
+    bucketMonos(); bucketCables(); bucketFuni(); bucketDisasters();
     for (const b of boats) { const bx = Math.round(b.x + 0.3), by = Math.round(b.y + 0.3); if (inb(bx, by)) bucket(boatB, idx(bx, by), b); }
     bucketEurope();
   }
@@ -3601,7 +3601,7 @@ function draw(dt) {
     ctx.strokeStyle = placeCost(tool, c, x, y) >= 0 ? 'rgba(255,255,255,.9)' : 'rgba(239,68,68,.95)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(d[0], d[1]); ctx.lineTo(e[0], e[1]); ctx.closePath(); ctx.stroke();
   }
-  drawCableways(); drawDisasters();
+  drawCableways(); drawDisasters(flat);
   drawEvents(dt);
   if (xray) drawSubwayMap();
   drawFlight();
@@ -3935,6 +3935,8 @@ function eachCable(fn) {   // pylons and cabins of every line: fn(kind, p, groun
 function drawCable(e) {
   const [kind, p, , v] = e, steel = K('#7d838c');
   if (kind === 'funi') return drawFuniCar(e);
+  if (kind === 'boom') { SLP = null; return drawBoom(e[1]); }
+  if (kind === 'twister') { SLP = null; return drawTwister(); }
   if (kind === 'pylon') { ln(K('#e8ecf0'), 2.2, [p[0], v], [p[0], p[1] - 2]); ln(steel, 1.6, [p[0] - 5, p[1] - 2], [p[0] + 5, p[1] - 2]); return; }
   ln(steel, 0.5, p, [p[0], p[1] + 3]);
   ctx.fillStyle = K(v % 2 ? '#d9534f' : '#e0a030'); ctx.fillRect(p[0] - 3, p[1] + 3, 6, 5.6);
@@ -4013,7 +4015,7 @@ function updateDisasters(dt) {
     const b = raid[k]; b.t -= dt; if (b.t > 0) continue;
     raid.splice(k, 1);
     const x = b.i % N, y = (b.i - x) / N, wx = (x - y) * HW, wy = (x + y) * HH - ztop(S.grid[b.i]);
-    booms.push({ x: wx, y: wy, life: 1 }); burst(wx, wy - 6);
+    booms.push({ x: wx, y: wy, life: 1, i: b.i }); burst(wx, wy - 6);
     ruin(b.i); for (const [dx, dy] of DIRS) if (inb(x + dx, y + dy)) { if (Math.random() < 0.5) ruin(idx(x + dx, y + dy)); else if (Math.random() < 0.3) startFire(idx(x + dx, y + dy), 0.2); }
   }
   for (let k = booms.length - 1; k >= 0; k--) if ((booms[k].life -= dt / 700) <= 0) booms.splice(k, 1);
@@ -4032,28 +4034,36 @@ function drawFire(px, py, i) {
   }
   drawGlow(px, py - h * 0.4, 44, 30, 'rgba(255,140,40,.9)', 0.35 + 0.3 * nightLive);
 }
-function drawDisasters() {
+function drawDisasters(flat) {   // close up, explosions and the tornado are drawn with their tile (see bucketDisasters) so towers in front hide them
   SLP = null;
   for (const b of raid) if (b.t < 1100) {   // a bomb on its way down
     const x = b.i % N, y = (b.i - x) / N, px = (x - y) * HW, py = (x + y) * HH - ztop(S.grid[b.i]) - b.t * 0.32;
     ctx.fillStyle = '#23272e'; ctx.beginPath(); ctx.ellipse(px, py, 1.6, 3.4, 0, 0, 6.3); ctx.fill(); ln('#23272e', 0.8, [px - 2, py - 4], [px + 2, py - 4]);
   }
-  for (const b of booms) {
-    const r = (1 - b.life) * 34 + 6;
-    drawGlow(b.x, b.y - 6, r * 1.8, r * 1.3, 'rgba(255,200,90,.95)', b.life);
-    circle(`rgba(255,244,214,${(b.life * 0.8).toFixed(2)})`, b.x, b.y - 6, r * 0.45);
-    circle(`rgba(70,62,56,${(b.life * 0.5).toFixed(2)})`, b.x + 4, b.y - 16 - (1 - b.life) * 26, r * 0.6);
+  if (!flat) return;
+  for (const b of booms) drawBoom(b);
+  if (twister) drawTwister();
+}
+function boomTile(b) { const u = b.y / HH, v = b.x / HW, x = Math.round((u + v) / 2), y = Math.round((u - v) / 2); return inb(x, y) ? idx(x, y) : -1; }
+function bucketDisasters() {
+  for (const b of booms) bucket(skyB, b.i >= 0 ? b.i : boomTile(b), ['boom', b]);
+  if (twister) { const x = Math.round(twister.x), y = Math.round(twister.y); if (inb(x, y)) bucket(skyB, idx(x, y), ['twister']); }
+}
+function drawBoom(b) {
+  const r = (1 - b.life) * 34 + 6;
+  drawGlow(b.x, b.y - 6, r * 1.8, r * 1.3, 'rgba(255,200,90,.95)', b.life);
+  circle(`rgba(255,244,214,${(b.life * 0.8).toFixed(2)})`, b.x, b.y - 6, r * 0.45);
+  circle(`rgba(70,62,56,${(b.life * 0.5).toFixed(2)})`, b.x + 4, b.y - 16 - (1 - b.life) * 26, r * 0.6);
+}
+function drawTwister() {   // a leaning, writhing funnel with the debris it has picked up
+  const w = twister, c = at(Math.round(w.x), Math.round(w.y)), px = (w.x - w.y) * HW, py = (w.x + w.y) * HH - (c ? Math.max(0, gz(c)) : 0), fade = Math.min(1, w.t / 1500, (26000 - w.t) / 1500);
+  for (let k = 0; k < 22; k++) {
+    const u = k / 21, r = 4 + u * u * 34, ox = Math.sin(now / 260 + u * 5) * (4 + u * 16) + u * 22;
+    ctx.fillStyle = `rgba(${70 + u * 40 | 0},${72 + u * 40 | 0},${84 + u * 40 | 0},${(0.62 * fade).toFixed(2)})`;
+    ctx.beginPath(); ctx.ellipse(px + ox, py - u * 210, r * 1.25, r * 0.5, 0, 0, 6.3); ctx.fill();
   }
-  if (twister) {   // a leaning, writhing funnel with the debris it has picked up
-    const w = twister, c = at(Math.round(w.x), Math.round(w.y)), px = (w.x - w.y) * HW, py = (w.x + w.y) * HH - (c ? Math.max(0, gz(c)) : 0), fade = Math.min(1, w.t / 1500, (26000 - w.t) / 1500);
-    for (let k = 0; k < 22; k++) {
-      const u = k / 21, r = 4 + u * u * 34, ox = Math.sin(now / 260 + u * 5) * (4 + u * 16) + u * 22;
-      ctx.fillStyle = `rgba(${70 + u * 40 | 0},${72 + u * 40 | 0},${84 + u * 40 | 0},${(0.62 * fade).toFixed(2)})`;
-      ctx.beginPath(); ctx.ellipse(px + ox, py - u * 210, r * 1.25, r * 0.5, 0, 0, 6.3); ctx.fill();
-    }
-    for (let k = 0; k < 14; k++) { const a = now / 140 + k * 1.7, u = (k * 0.37 + now / 1900) % 1; ctx.fillStyle = k % 3 ? '#4a4038' : '#8d857a'; ctx.fillRect(px + Math.cos(a) * (8 + u * 30) + u * 16, py - u * 120 + Math.sin(a) * 4, 2, 2); }
-    circle(`rgba(120,110,100,${(0.35 * fade).toFixed(2)})`, px, py, 12);
-  }
+  for (let k = 0; k < 14; k++) { const a = now / 140 + k * 1.7, u = (k * 0.37 + now / 1900) % 1; ctx.fillStyle = k % 3 ? '#4a4038' : '#8d857a'; ctx.fillRect(px + Math.cos(a) * (8 + u * 30) + u * 16, py - u * 120 + Math.sin(a) * 4, 2, 2); }
+  circle(`rgba(120,110,100,${(0.35 * fade).toFixed(2)})`, px, py, 12);
 }
 const mods = { R: 1, C: 1, I: 1, T: 1, inc: 1 };
 function calcMods() { for (const k in mods) mods[k] = 1; for (const e of S.effects || []) for (const k in mods) if (e[k]) mods[k] *= e[k]; }
@@ -4327,7 +4337,7 @@ function startMeteor() {
 }
 function meteorImpact(m) {
   m.hit = true; EV.flash = 1; EV.quake = Math.max(EV.quake, 1100);
-  for (let k = 0; k < 7; k++) booms.push({ x: m.tx + (Math.random() - 0.5) * 60, y: m.ty + (Math.random() - 0.5) * 26, life: 1 - k * 0.06 });
+  for (let k = 0; k < 7; k++) booms.push({ x: m.tx + (Math.random() - 0.5) * 60, y: m.ty + (Math.random() - 0.5) * 26, life: 1 - k * 0.06, i: m.i });
   nearTiles(m.i, 2.3, (i, d) => {
     if (d <= 1.5 || Math.random() < 0.55) ruin(i); else { S.grid[i].d = ZONE[S.grid[i].t] && S.grid[i].l ? 1 : S.grid[i].d; if (Math.random() < 0.4) startFire(i, 0.12); }
     puff(i, 3);
