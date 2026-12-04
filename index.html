@@ -401,6 +401,7 @@ function computeMaps() {
   computeWalks();
   computeEurope();
   computeQuarters();
+  computeHoods(); computeNight();
 }
 const CBD_POP = [1500, 30000, 80000];
 function updateCBD(quiet) {   // a new business district forms around the densest block of commerce
@@ -462,9 +463,9 @@ function computeStats() {
   pop = Math.round(pop); cj = Math.round(cj); ij = Math.round(ij); tj = Math.round(tj); ej = Math.round(ej); hj = Math.round(hj); seats = Math.round(seats); roads = Math.round(roads);
   const jobs = cj + ij + tj + ej + hj, edu = clamp(seats / Math.max(40, pop * 0.18), 0, 1.5), air = S.airport ? 1 : 0;
   // how many visitors the city can attract
-  const tour = (pop * 0.1 + heritage * 7 + casinos * 50 + marinas * 15 + monuments * 25 + stadiums * 70 + towers * 45 + parks + 4) * (air ? 1.5 : 1) * (S.listed ? 1.3 : 1) * mods.T;
+  const tour = (pop * 0.1 + heritage * 7 + casinos * 50 + marinas * 15 + monuments * 25 + stadiums * 70 + towers * 45 + parks + 4 + NL.bars * 2 + NL.clubs * 6) * (air ? 1.5 : 1) * (S.listed ? 1.3 : 1) * mods.T;
   const dem = (target, have, k) => clamp((target - have) / Math.max(k, have * 0.15), -1, 1);
-  const earn = pop * 0.25 + cj * 0.3 * (1 + 0.25 * Math.min(1, edu)) + ij * 0.4 + tj * 0.45 + hj * 0.3 + casinos * 60 + marinas * 10 + monuments * 15 + stadiums * 80 + towers * 40 + air * 150;
+  const earn = pop * 0.25 + cj * 0.3 * (1 + 0.25 * Math.min(1, edu)) + ij * 0.4 + tj * 0.45 + hj * 0.3 + casinos * 60 + marinas * 10 + monuments * 15 + stadiums * 80 + towers * 40 + air * 150 + NL.bars * 2 + NL.clubs * 8 + NL.tech * 0.08;
   const upkeep = (roads * 0.2 + parks * 1.2 + ej * 0.6 + (S.tram ? 10 : 0) + (S.subway ? S.stations.length * 8 : 0) + (monoPath.length ? 30 : 0)) * clamp(pop / 5000, 0.1, 1);   // a young town isn't billed for a metropolis' streets
   stats = {
     pop, cj, ij, tj, ej, hj, jobs, seats, edu, heritage, roads, parks, casinos, marinas, monuments, rundown, stadiums, towers,
@@ -481,7 +482,8 @@ function computeStats() {
 const amen = i => parkMap[i] + seaMap[i] + lmMap[i] + herMap[i] + transitMap[i];
 const popCapR = p => p < 60 ? 2 : p < 400 ? 3 : p < 1500 ? 4 : 5;
 const popCapC = p => p < 120 ? 2 : p < 500 ? 3 : p < 1800 ? 4 : 5;
-function levelCap(i, c) {
+function levelCap(i, c) { const b = levelCap0(i, c); return hoodK[i] ? hoodCap(i, c, b) : b; }
+function levelCap0(i, c) {
   const p = stats.pop;
   switch (c.t) {
     case 'R': return indMap[i] ? 1 : Math.max(1, Math.min(popCapR(p), 2 + amen(i) + bikeMap[i] + (c.h >= 2 ? 1 : 0) - noiseMap[i]));
@@ -503,6 +505,7 @@ function tick() {
   cableways();
   europeTick();
   eventsMonth();
+  hoodsMonth();
   if (!S.mono && stats.pop >= 4000) { S.mono = 1; computeMaps(); if (monoPath.length) news('🚝 A monorail now glides above the streets' + (S.airport ? ', out to the airport' : '')); else S.mono = 0; }
   if (!S.subway && stats.pop >= 1200) { S.subway = 1; news('🚇 The first subway stations have opened (press X to see the lines)'); }
   computeSubway();
@@ -523,8 +526,8 @@ function tick() {
     let nl = c.l, nd = c.d || 0;
     if (c.l === 0) nd = 0;
     else if (bad) { if (!nd) { if (Math.random() < 0.2) nd = 1; } else if (Math.random() < 0.02) { nl--; nd = 0; } }   // goes to seed first, abandoned only much later
-    else if (nd) { if (d > -0.7 && Math.random() < 0.15) nd = 0; }                                                     // renovated once things are fine again
-    else if (d < -0.7 && Math.random() < 0.02) nd = 1;
+    else if (nd) { if (d > -0.7 && Math.random() < (hoodK[i] === 5 ? 0.04 : hoodK[i] === 2 ? 0.25 : 0.15)) nd = 0; }                                                     // renovated once things are fine again
+    else if ((d < -0.7 && Math.random() < 0.02 && hoodK[i] !== 4) || (hoodK[i] === 5 && c.t !== 'I' && Math.random() < 0.008)) nd = 1;   // rough estates run down by themselves, posh ones never
     const tower = c.t === 'R' && c.l >= 3 && d < (c.l === 3 ? 0.4 : 0.65);   // residential towers only rise when homes are badly short
     if (budget > 0 && !bad && !nd && !c.d && !c.sc && !tower && d > 0.05 && c.l < cap && Math.random() < (0.05 + 0.15 * d) / (1 + c.l * 0.9)) { nl++; budget--; }
     if (nl !== c.l || nd !== (c.d || 0)) { c.l = nl; c.d = nd; computeStats(); }
@@ -641,7 +644,8 @@ function setTool(id) {
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === id));
   canvas.style.cursor = id === 'pan' ? 'grab' : 'crosshair';
 }
-function describe(x, y) {
+function describe(x, y) { const s = describe0(x, y); return s ? s + hoodNote(idx(x, y)) : s; }
+function describe0(x, y) {
   const c = at(x, y), i = idx(x, y); if (!c) return '';
   const xd = describeX(x, y, c, i); if (xd) return xd;
   if (ZONE[c.t]) {
@@ -3009,7 +3013,7 @@ function drawGround(x, y, c, i) {
   else if (c.t === 'r' && !c.tn) {
     const k = c.l || 0, bd = k < 2 ? bendOf(x, y) : null;
     if (bd) {   // a street turning a corner sweeps round it
-      gtop(K(WG(PAVE), sf), z);
+      gtop(K(WG(paveOf(i)), sf), z);
       const R = (rr, a) => pj(bd[0] * (0.5 - rr * Math.cos(a)), bd[1] * (0.5 - rr * Math.sin(a)), z), hw = roadHW(c);
       ctx.fillStyle = ctx.strokeStyle = K(ROADBASE[k], sf); ctx.lineWidth = 0.6; ctx.beginPath();
       for (let j = 0; j <= 8; j++) { const p = R(0.5 + hw, j / 8 * 1.5708); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
@@ -3025,7 +3029,7 @@ function drawGround(x, y, c, i) {
         roadTop(x, y, z, false, -1);
       }
     } else if (k >= 2) { gtop(K(ROADBASE[k], sf), z); roadTop(x, y, z, false, k); }
-    else { gtop(K(WG(PAVE), sf), z); street(x, y, z, k, roadHW(c), sf); roadTop(x, y, z, false, k); }
+    else { gtop(K(WG(paveOf(i)), sf), z); street(x, y, z, k, roadHW(c), sf); roadTop(x, y, z, false, k); }
   }
   else if (c.t === 'G') gtop(K('#d9d2c2'), z);
   else if (c.t === 'F') {   // funicular: two tracks on a gravel bed, following the slope
@@ -3175,7 +3179,9 @@ function roadTop(x, y, z, bridge, kind) {
 function drawGlows(x, y, c) {
   if (c.d || evSig[idx(x, y)] & 1) return;   // run-down or blacked-out buildings stay dark
   const px = (x - y) * HW, py = (x + y) * HH - ztop(c);
-  if (c.t === 'r' && (x * 3 + y * 5) % 3 === 0) drawGlow(px, py, 26, 13, 'rgba(255,214,140,.9)', 0.5 * nightLive);
+  const gi = idx(x, y);
+  if (nlB[gi] || nlR[gi] & 32) drawGlow(px, py + 4, 40, 20, nlB[gi] >= 2 ? 'rgba(184,107,255,.9)' : nlB[gi] ? 'rgba(255,61,129,.9)' : 'rgba(255,190,110,.9)', 0.32 * nightLive);
+  if (c.t === 'r' && (x * 3 + y * 5) % 3 === 0 && !(hoodK[gi] === 5 && (x + y) % 2)) drawGlow(px, py, 26, 13, 'rgba(255,214,140,.9)', 0.5 * nightLive);
   else if (c.t === 'C' && c.l) drawGlow(px, py + 4, 46, 23, NEON[c.v % 8], 0.3 * nightLive);
   else if (c.t === 'K') drawGlow(px, py, 60, 30, 'rgba(255,207,107,.9)', 0.55 * nightLive);
   else if (c.t === 'T' && c.l) drawGlow(px, py + 4, 52, 26, NEON[(c.v + 3) % 8], 0.38 * nightLive);
@@ -3196,13 +3202,16 @@ function drawObjects(x, y, c, i) {
   SLP = sl;
   switch (c.t) {
     case 't':
+      if (NL.free && !STATIC && !LOD && inParty(i)) { if (NL.free.i === i) drawFreeParty(z, i); break; }
       if (c.h >= 5) { treeAt(-0.24, -0.18, z, 0.95, v % 2); treeAt(0.2, -0.24, z, 0.85, 1); treeAt(-0.04, 0.12, z, 1.05, v % 3 === 0); treeAt(0.3, 0.22, z, 0.8, 1); }
       else if (c.h === 0 && seaMap[i] && v % 2) { palmAt(-0.2, 0.05, z, 0.9); if (v > 3) palmAt(0.22, -0.12, z, 0.75); }
       else { treeAt(-0.22, 0.02, z, 0.8 + v * 0.03); if (v > 1) treeAt(0.22, 0.14, z, 0.7 + v * 0.03, v === 5); if (v > 4) treeAt(0.04, -0.26, z, 0.75); }
       break;
     case 'g':
+      if (NL.free && !STATIC && !LOD && inParty(i)) { if (NL.free.i === i) drawFreeParty(z, i); break; }
       if (c.h >= 6 && v < 3) { const p = pj(0.1, 0, z); tri(K('#8c8578'), [p[0] - 9, p[1] + 2], [p[0] + 8, p[1] + 3], [p[0] - 1, p[1] - 9]); tri(K('#6f695e'), [p[0] - 1, p[1] - 9], [p[0] + 8, p[1] + 3], [p[0] + 1, p[1] + 3]); }
       else if (beach[i] && v % 3 === 0) palmAt(0.1, -0.1, z, 0.8);
+      else if (hoodK[i] && !LOD && !(NL.free && NL.free.i === i)) hoodLot(x, y, z, c, i);
       else if (beach[i] && v % 3 === 1) { const p = pj(0, 0.1, z + 3); ctx.fillStyle = K(ACC[v]); ctx.beginPath(); ctx.ellipse(p[0], p[1], 4.5, 2.2, 0, Math.PI, 2 * Math.PI); ctx.fill(); ln(K('#6b6257'), 0.6, p, pj(0, 0.1, z)); }
       break;
     case 'r':
@@ -3210,6 +3219,7 @@ function drawObjects(x, y, c, i) {
       if (tramSet[i] === 2) drawStop(z);
       if (stationSet[i]) drawStation(z);
       if (!LOD) roadLife(x, y, z, c.l || 0);
+      if (!LOD && (nlR[i] || hoodK[i] || (NL.rave && NL.rave.door === i))) nightStreet(x, y, z, c, i);
       break;
     case 'G': {   // gondola station: an open hall on a plinth, the cable wheel under the roof
       prism(-0.4, -0.34, 0.4, 0.34, z, z + 3, '#c9c5bb'); prism(-0.34, -0.3, -0.2, 0.3, z + 3, z + 13, '#e8e4da'); prism(0.2, -0.3, 0.34, 0.3, z + 3, z + 13, '#e8e4da');
@@ -3240,6 +3250,7 @@ function drawObjects(x, y, c, i) {
       if (ZONE[c.t] && c.l) {
         const m = blit(tsp[i] || (tsp[i] = zoneSprite(x, y, c)), OX, OY - z, xray ? 0.22 : 1);
         if (!xray) drawLights(m, OX, OY - z, i);
+        if (!STATIC && (nlB[i] >= 2 || (NL.rave && NL.rave.i === i))) clubFx(i, z);
         if (stationSet[i]) drawPortal(z);
       }
       break;
@@ -3320,7 +3331,7 @@ function drawWalk(i, z) {   // elevated walkways: a glazed footbridge across the
   }
 }
 function roadLife(x, y, z, kind) {   // lamps, trees, walkers and cyclists
-  const lampHere = (x * 3 + y * 5) % 3 === 0, lit = nightLive > 0.3 && !(evSig[idx(x, y)] & 1) ? '#ffe2a0' : K('#f4f1ea');
+  const lampHere = (x * 3 + y * 5) % 3 === 0, lit = nightLive > 0.3 && !(evSig[idx(x, y)] & 1) && !(hoodK[idx(x, y)] === 5 && (x + y) % 2) ? '#ffe2a0' : K('#f4f1ea');
   const alongX = (() => { const a = at(x + 1, y), b = at(x - 1, y); return (a && a.t === 'r') || (b && b.t === 'r'); })();
   if (kind === 2) {
     if (lampHere) {   // tall twin lamp on the central barrier
@@ -3441,7 +3452,7 @@ function scanScene() {   // find the tiles that changed since the last look and 
   const changed = [];
   for (let i = 0; i < M; i++) {
     const c = S.grid[i];
-    const h = ((((c.t.charCodeAt(0) * 31 + (c.l | 0)) * 31 + (c.v | 0)) * 31 + (c.d ? 1 : 0) + (c.tn ? 2 : 0) + (access[i] ? 4 : 0) + tramSet[i] * 8 + monoSet[i] * 32 + stationSet[i] * 128 + (i === peakI ? 256 : 0) + (c.sc ? 512 : 0) + xsig[i] * 1024 + evSig[i] * 262144) * 31 + walkSet[i] + 1) | 0;
+    const h = ((((c.t.charCodeAt(0) * 31 + (c.l | 0)) * 31 + (c.v | 0)) * 31 + (c.d ? 1 : 0) + (c.tn ? 2 : 0) + (access[i] ? 4 : 0) + tramSet[i] * 8 + monoSet[i] * 32 + stationSet[i] * 128 + (i === peakI ? 256 : 0) + (c.sc ? 512 : 0) + xsig[i] * 1024 + evSig[i] * 262144) * 31 + walkSet[i] + 1) * 31 + hsig[i] | 0;
     if (h !== sig[i]) { sig[i] = h; tsp[i] = null; changed.push(i); }
   }
   if (!changed.length) return;
@@ -3603,6 +3614,7 @@ function draw(dt) {
   }
   drawCableways(); drawDisasters(flat);
   drawEvents(dt);
+  drawNightSky(flat); drawHoodLabels(sc);
   if (xray) drawSubwayMap();
   drawFlight();
   drawHeli();
@@ -4851,6 +4863,537 @@ function drawEventsScreen(dt) {
 }
 
 // =====================================================================
+//  ===== neighbourhoods and nightlife =====
+// =====================================================================
+// Districts find their own character as the city grows: a tech valley near the university, a bohemian quarter in the
+// old workshops, a student quarter, a posh one on the hills and by the sea, rough estates out by the freeway and the
+// factories. They spread, fade and turn into one another (the artists gentrify a quarter, then move on). S.hoods holds
+// them ({ k type, i centre tile, r radius, age months, name, low }); hoodMap / hoodK are their tiles. Bars and clubs
+// open in the right streets, and some nights there is a warehouse rave, or a free party out in the fields.
+const HOODS = [null,
+  { icon: '💻', label: 'Tech valley', pave: '#cfd4d8', col: '#7cc0ff', max: 2, pop: 2500, rmax: 8,
+    names: ['Silicon Bay', 'Byte Valley', 'Cloud Park', 'Startup Mile', 'Silicon Hills', 'Pixel Point', 'Fibre Fields', 'Quantum Quay'],
+    note: 'start-ups, glass campuses and offices lit late into the night. Commerce grows taller here and earns more' },
+  { icon: '🎨', label: 'Bohemian quarter', pave: '#c9a48a', col: '#ff7ab0', max: 2, pop: 1200, rmax: 7,
+    names: ['Old Mill', 'the Brickworks', 'Les Ateliers', 'the Tannery', 'Canal Side', 'Little Bohemia', 'the Foundry', 'Dockside'],
+    note: 'artists in old workshops, murals, vintage shops and the best bars in town. Leisure thrives and buildings stay low' },
+  { icon: '🎓', label: 'Student quarter', pave: '#cdbfa6', col: '#ffd84d', max: 1, pop: 1500, rmax: 6,
+    names: ['the Latin Quarter', 'Campus Town', 'Scholars Row', 'College Hill'],
+    note: 'cheap flats, bikes everywhere, bookshops and bars that stay open late' },
+  { icon: '💎', label: 'Posh quarter', pave: '#e0d9c8', col: '#8fe39a', max: 2, pop: 2000, rmax: 8,
+    names: ['Bellevue', 'Mont Doré', 'the Heights', 'Belvedere', 'Les Cèdres', 'Cap Azur', 'Parkside', 'Villa Mare'],
+    note: 'hedges, gated villas and tree-lined avenues. Homes are worth more and never run down' },
+  { icon: '🏚', label: 'Rough estate', pave: '#a39f97', col: '#ff9a52', max: 2, pop: 3000, rmax: 7,
+    names: ['the Grey Flats', 'Ironside', 'Low Docks', 'Concrete Row', 'the Blocks', 'Cité des Pins', 'Sunset Estate', 'Slag Hill'],
+    note: 'tired tower blocks, broken streetlights and boarded-up shops. Buildings run down; schools, parks and transit bring it back' },
+];
+const THR = [0, 0.69, 0.36, 0.66, 0.6, 0.24];   // how strong a district's character must be (mean over 11x11 tiles) before it gets a name
+const hoodMap = new Int16Array(M), hoodK = new Uint8Array(M), hsig = new Uint16Array(M), nlB = new Uint8Array(M), nlR = new Uint8Array(M), eduMap = new Uint8Array(M);
+const hRaw = new Float32Array(M), hBox = new Float32Array(M), hDev = new Float32Array(M), hDevB = new Float32Array(M), hD = new Float32Array(M), sat = new Float64Array((N + 1) * (N + 1));
+// nightlife: owl / fowl 0..1 how late it is for clubs / for free parties; rave { i, door, s }; free { i }
+const NL = { night: null, keep: false, rave: null, free: null, owl: 0, fowl: 0, bars: 0, clubs: 0, tech: 0, clubList: [], kick: 0, said: {} };
+const h01 = (i, s) => { let h = Math.imul((i + Math.imul(s, 0x9e3779b9)) | 0, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+const capF = s => s[0].toUpperCase() + s.slice(1);
+const tdist = (a, b) => Math.hypot(a % N - b % N, (a / N | 0) - (b / N | 0));
+const paveOf = i => hoodK[i] ? HOODS[hoodK[i]].pave : PAVE;
+const BEAT = 469;   // 128 bpm
+
+function boxMean(src, r, out) {   // mean over a (2r+1)² window, from a summed-area table
+  const W1 = N + 1, A = (2 * r + 1) ** 2;
+  for (let y = 0; y < N; y++) { let row = 0; for (let x = 0; x < N; x++) { row += src[y * N + x]; sat[(y + 1) * W1 + x + 1] = sat[y * W1 + x + 1] + row; } }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(N, x + r + 1), y1 = Math.min(N, y + r + 1);
+    out[y * N + x] = (sat[y1 * W1 + x1] - sat[y0 * W1 + x1] - sat[y1 * W1 + x0] + sat[y0 * W1 + x0]) / A;
+  }
+}
+function cityCentre() { if (S.cbd && S.cbd.length) return [S.cbd[0] % N, S.cbd[0] / N | 0]; if (S.ot) return [S.ot.x, S.ot.y]; return [N / 2, N / 2]; }
+function eduStamp() {   // within reach of a university, a college or the tech headquarters
+  eduMap.fill(0);
+  for (let i = 0; i < M; i++) { const c = S.grid[i]; if ((c.t === 'E' && c.l >= 3) || c.t === 'Q') stamp(eduMap, i % N, i / N | 0, c.t === 'Q' ? 9 : 8); }
+}
+function hoodRaw(k) {   // what each built tile adds to district character k; hBox gets its mean over the built tiles around (a young, sparse town still has character)
+  const [cx, cy] = cityCentre();
+  for (let i = 0; i < M; i++) {
+    const c = S.grid[i]; let v = 0;
+    if (ZONE[c.t] && c.l && !c.sc) {
+      const t = c.t, l = c.l, x = i % N, y = (i - x) / N, dc = Math.hypot(x - cx, y - cy);
+      if (k === 1) v = t === 'C' || t === 'R' || t === 'E' ? (eduMap[i] ? 1 : 0.12) * (cbdMap[i] >= 2 ? 0.4 : 1) * (indMap[i] ? 0.6 : 1) * (dc > 9 ? 1 : 0.55) : 0;
+      else if (k === 2) v = ((t === 'I' && l <= 2 ? 1.1 : t === 'H' || t === 'T' ? 0.6 : t === 'R' || t === 'C' ? (l <= 2 ? 0.55 : l === 3 ? 0.2 : -0.6) : 0) + (c.d ? 0.4 : 0) + (artsMap[i] ? 0.3 : 0)) * (dc < 24 ? 1 : 0.35);
+      else if (k === 3) v = eduMap[i] ? (t === 'E' ? 0.9 : (t === 'R' || t === 'C' || t === 'T') && l <= 3 ? 1 : 0.25) * (dc < 30 ? 1 : 0.5) : 0;
+      else if (k === 4) v = t === 'R' || t === 'H' || t === 'T' ? 0.15 + (seaMap[i] ? 0.5 : 0) + (c.h >= 2 ? 0.5 : 0) + (parkMap[i] ? 0.35 : 0) + (lmMap[i] ? 0.15 : 0) - (indMap[i] ? 1.2 : 0) - (noiseMap[i] ? 0.7 : 0) - (c.d ? 0.6 : 0) - (l >= 4 ? 0.7 : 0) - (cbdMap[i] ? 0.6 : 0) : t === 'I' ? -0.8 : t === 'C' && l >= 4 ? -0.5 : 0;
+      else v = (t === 'R' ? (l >= 3 ? 0.7 : 0.3) : t === 'C' ? 0.2 : t === 'I' ? 0.02 : 0) + (c.d ? 0.9 : 0) + (indMap[i] ? 0.35 : 0) + (noiseMap[i] ? 0.4 : 0)
+        - (parkMap[i] ? 0.3 : 0) - (transitMap[i] ? 0.25 : 0) - (seaMap[i] ? 0.5 : 0) - (cbdMap[i] ? 0.5 : 0) - (otMap[i] ? 0.6 : 0) - (dc < 12 ? 0.4 : 0);
+    }
+    hRaw[i] = v; hDev[i] = ZONE[c.t] && c.l && !c.sc ? 1 : 0;
+  }
+  boxMean(hRaw, 5, hBox); boxMean(hDev, 5, hDevB);
+  for (let i = 0; i < M; i++) hBox[i] /= Math.max(hDevB[i], 0.4);
+}
+function hoodName(k, i) {
+  const used = new Set(S.hoods.map(h => h.name)), free = HOODS[k].names.filter(n => !used.has(n));
+  return free.length ? free[Math.floor(h01(i, k) * free.length)] : HOODS[k].names[0] + ' ' + (S.hoods.length + 1);
+}
+const HOOD_BORN = [null,
+  n => `💻 Start-ups are filling the offices around ${n}: people have started calling it a tech valley`,
+  n => `🎨 Artists are moving into the old workshops of ${n}: galleries, cafés and murals are popping up`,
+  n => `🎓 ${capF(n)} fills up with students: bikes, bookshops and bars open till late`,
+  n => `💎 ${capF(n)} goes upmarket: the hedges grow taller and the villas get gates`,
+  n => `🏚 ${capF(n)} is sliding: shops close, streetlights break and the towers run down`];
+function hoodSpawn(quiet) {   // the strongest character not yet named becomes a district
+  S.hoods = S.hoods || [];
+  const p = stats.pop, cap = p < 1200 ? 0 : p < 6000 ? 2 : p < 25000 ? 4 : p < 60000 ? 6 : 8;
+  if (S.hoods.length >= cap) return false;
+  eduStamp();
+  let best = null;
+  for (let k = 1; k < HOODS.length; k++) {
+    const H = HOODS[k]; if (p < H.pop || S.hoods.filter(h => h.k === k).length >= H.max) continue;
+    hoodRaw(k);
+    const want = S.hoodWant === k ? 1.3 : 1;
+    for (let i = 0; i < M; i++) {
+      const v = hBox[i] / THR[k] * want; if (v < 1 || (best && v <= best.v)) continue;
+      if (S.grid[i].w || S.hoods.some(h => tdist(h.i, i) < h.r + 9)) continue;
+      best = { k, i, v };
+    }
+  }
+  if (!best) return false;
+  const name = hoodName(best.k, best.i);
+  S.hoods.push({ k: best.k, i: best.i, r: 3, age: 0, name, low: 0 });
+  if (!quiet) news(S.hoodWant === best.k && S.hoodFrom ? `🎨 Priced out of ${S.hoodFrom}, the artists resettle in ${name}` : HOOD_BORN[best.k](name));
+  if (S.hoodWant === best.k) S.hoodWant = S.hoodFrom = 0;
+  return true;
+}
+function hoodsEvolve() {   // once a year: districts spread or fade, and some turn into others
+  let ch = false; eduStamp();
+  const cache = [];
+  const sc = (k, i) => { if (!cache[k]) { hoodRaw(k); cache[k] = Float32Array.from(hBox); } return cache[k][i] / THR[k]; };
+  for (let j = S.hoods.length - 1; j >= 0; j--) {
+    const h = S.hoods[j], H = HOODS[h.k], s = sc(h.k, h.i);
+    if (h.k === 2 && h.age >= 180 && sc(4, h.i) > 0.5 && Math.random() < 0.35) {   // gentrified
+      news(`💸 Rents soar in ${h.name}: the galleries become boutiques and the artists move on`);
+      h.k = 4; h.age = 0; S.hoodWant = 2; S.hoodFrom = h.name; ch = true; continue;
+    }
+    if (h.k === 5 && h.age >= 96 && sc(2, h.i) > 0.75 && Math.random() < 0.3) {   // cheap rents draw the artists in
+      news(`🎨 Cheap rents in ${h.name} draw artists in: studios and cafés open in the old blocks`);
+      h.k = 2; h.age = 0; ch = true; continue;
+    }
+    if (s >= 0.8) { if (h.r < H.rmax) { h.r = Math.min(H.rmax, h.r + 0.75); ch = true; } h.low = 0; }
+    else if (s < 0.45 && ++h.low >= 3) {
+      h.r -= 1; h.low = 0; ch = true;
+      if (h.r < 2) { S.hoods.splice(j, 1); news(h.k === 5 ? `🌱 ${capF(h.name)} has turned a corner: schools, parks and transit brought it back` : `${H.icon} ${capF(h.name)} has lost its character`); }
+    }
+  }
+  return ch;
+}
+function hoodsMonth() {   // tick() calls this every month
+  S.hoods = S.hoods || [];
+  let ch = false;
+  for (const h of S.hoods) h.age++;
+  if (S.tick % 12 === 6 && S.hoods.length) ch = hoodsEvolve();
+  if (S.tick % 8 === 0) ch = hoodSpawn(false) || ch;
+  if (ch) { computeHoods(); computeNight(); computeStats(); }
+}
+function computeHoods() {   // the tiles of each district: a blob around its centre with a wavy, organic edge
+  hoodMap.fill(0); hoodK.fill(0); eduStamp();
+  (S.hoods || []).forEach((h, j) => {
+    nearTiles(h.i, h.r + 1.6, (k, d, x, y) => {
+      const n = Math.sin(x * 0.83 + j * 1.7) * 0.7 + Math.cos(y * 0.71 + j * 2.3) * 0.7 + Math.sin((x - y) * 0.37 + j) * 0.5, e = d + n * 0.8;
+      const c = S.grid[k]; if (e >= h.r || (c.w && c.t !== 'r')) return;
+      if (hoodMap[k] && hD[k] <= e) return;
+      hD[k] = e; hoodMap[k] = j + 1; hoodK[k] = h.k;
+    });
+  });
+}
+function computeNight() {   // bars and clubs open where the district suits them; streets with several become nightlife streets
+  nlB.fill(0); nlR.fill(0); NL.clubList = []; let bars = 0, clubs = 0, tech = 0;
+  if (stats.pop >= 300) for (let i = 0; i < M; i++) {
+    const c = S.grid[i]; if (!ZONE[c.t] || !c.l || c.sc) continue;
+    const t = c.t, l = c.l, k = hoodK[i], x = i % N, y = (i - x) / N;
+    if (k === 1 && t === 'C') tech += CJOBS[l];
+    let w = t === 'T' ? 0.55 : t === 'C' ? (l <= 3 ? 0.3 : 0.08) : t === 'H' ? 0.3 : t === 'I' ? (k === 2 || k === 5 ? 0.3 : 0) : t === 'R' && l <= 2 && (k === 2 || k === 3) ? 0.15 : 0;
+    if (!w) continue;
+    w *= [0.22, 0.5, 1.7, 1.5, 0.6, 0.55][k] * (otMap[i] || cbdMap[i] === 1 ? 1.8 : 1) * (pedMap[i] ? 1.5 : 1);
+    if (h01(i, 7) >= w * 0.8) continue;
+    let s = -1;   // the street it opens onto, the sides we see first
+    for (const d of [0, 2, 1, 3]) { const [dx, dy] = DIRS[d], n = at(x + dx, y + dy); if (n && n.t === 'r' && !n.tn && !n.w && (n.l || 0) !== 2) { s = d; break; } }
+    if (s < 0) continue;
+    const club = (t === 'I' || (t === 'T' && l >= 2) || (t === 'C' && cbdMap[i] && l <= 3)) && h01(i, 13) < 0.45;
+    nlB[i] = club ? (t === 'I' ? 3 : 2) : 1; if (club) { clubs++; NL.clubList.push(i); } else bars++;
+    const r = idx(x + DIRS[s][0], y + DIRS[s][1]); nlR[r] |= (1 << (s ^ 1)) | (club ? 16 : 0);   // seen from the street: which side the bar is on
+  }
+  for (const r of roadList) {   // two or more bars within a step: a nightlife street
+    const c = S.grid[r]; if (c.tn || c.w || (c.l || 0) === 2) continue;
+    const x = r % N, y = (r - x) / N; let n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const q = inb(x + dx, y + dy) ? idx(x + dx, y + dy) : -1; if (q >= 0 && nlB[q]) n++; }
+    if (n >= 2 || (n && (c.l || 0) === 3 && (hoodK[r] === 2 || hoodK[r] === 3))) nlR[r] |= 32;
+  }
+  NL.bars = bars; NL.clubs = clubs; NL.tech = tech;
+  for (let i = 0; i < M; i++) hsig[i] = hoodK[i] | nlB[i] << 3 | nlR[i] << 5;
+  if (NL.rave && (S.grid[NL.rave.i].t !== 'I' || !S.grid[NL.rave.i].l)) NL.rave = null;
+  if (NL.free && S.grid[NL.free.i].t !== 'g' && S.grid[NL.free.i].t !== 't') NL.free = null;
+}
+function hoodCap(i, c, b) {   // what a district does to how tall things grow
+  const k = hoodK[i], t = c.t;
+  if (k === 1) return t === 'C' ? Math.min(5, b + 1) : b;
+  if (k === 2 || k === 3) return t === 'T' ? Math.min(5, b + 1) : (t === 'R' || t === 'C') && c.l <= 3 ? Math.min(b, 3) : b;
+  if (k === 4) return t === 'R' && c.l <= 3 ? Math.min(3, b + 1) : b;   // villas and mansion blocks, not towers
+  if (k === 5) return t === 'C' ? Math.max(1, b - 1) : b;
+  return b;
+}
+function hoodNote(i) {
+  let s = '';
+  if (nlB[i]) s += '<br>' + ['', '🍸 A bar on the ground floor, busy after dark', '🪩 A nightclub: queues round the block late at night', '🔊 An old warehouse turned club: techno till sunrise'][nlB[i]];
+  if (NL.rave && NL.rave.i === i) s += '<br>🔊 Warehouse rave tonight';
+  if (nlR[i] & 32) s += '<br>🌃 Nightlife street: terraces, neon and crowds late into the night';
+  if (NL.free && tdist(NL.free.i, i) < 1.6) s += '<br>🚐 Free party: sound systems out in the fields till late morning';
+  const j = hoodMap[i], h = j && S.hoods[j - 1];
+  if (h) s += `<br>${HOODS[h.k].icon} <b>${capF(h.name)}</b> · ${HOODS[h.k].label.toLowerCase()}: ${HOODS[h.k].note}`;
+  return s;
+}
+function hoodsDemo() {   // ?demo: the grown city already has its districts, and tonight a rave and a free party
+  computeStats(); S.hoods = []; computeHoods();
+  for (let k = 0; k < 10; k++) hoodSpawn(true);
+  for (const h of S.hoods) { h.r = HOODS[h.k].rmax - 1; h.age = 60; }
+  computeHoods();
+  S.grid.forEach((c, i) => {   // as if they had grown that way: low-rise bohemia, run-down estates, kept-up villas
+    const k = hoodK[i]; if (!ZONE[c.t] || !c.l) return;
+    if ((k === 2 || k === 3) && (c.t === 'R' || c.t === 'C') && c.l > 3 && !cbdMap[i]) c.l = 2 + (i % 2);
+    if (k === 4 && c.t === 'R' && c.l > 3 && !cbdMap[i]) c.l = 2 + (i % 2);
+    if (k === 4) c.d = 0;
+    if (k === 5 && (c.t === 'R' || c.t === 'C') && h01(i, 3) < 0.4) c.d = 1;
+  });
+  computeMaps(); computeStats();
+  planRave(true); planFree(true); NL.keep = true;
+}
+
+// ---- nights out --------------------------------------------------------------
+function raveCands() {
+  const out = [];
+  for (let i = 0; i < M; i++) {
+    const c = S.grid[i]; if (c.t !== 'I' || !c.l || c.sc || !(hoodK[i] === 2 || hoodK[i] === 5 || c.d)) continue;
+    const x = i % N, y = (i - x) / N;
+    for (const s of [0, 2, 1, 3]) { const n = at(x + DIRS[s][0], y + DIRS[s][1]); if (n && n.t === 'r' && !n.tn && !n.w && (n.l || 0) !== 2) { out.push([i, idx(x + DIRS[s][0], y + DIRS[s][1]), s ^ 1]); break; } }
+  }
+  return out;
+}
+function freeCands() {   // a flat field or a clearing on a level hilltop, with nothing built nearby
+  const out = [];
+  for (let y = 3; y < N - 3; y += 2) for (let x = 3; x < N - 3; x += 2) {
+    const i = idx(x, y), c = S.grid[i]; if ((c.t !== 'g' && c.t !== 't') || c.w || beach[i]) continue;
+    let ok = true;
+    for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) { const n = at(x + dx, y + dy); if (!n || n.w || (n.t !== 'g' && n.t !== 't') || n.h !== c.h) { ok = false; break; } }
+    if (!ok) continue;
+    let built = 0; nearTiles(i, 4.5, j => { const n = S.grid[j]; if ((ZONE[n.t] && n.l) || (BUILT[n.t] && n.t !== 'r')) built++; });
+    if (built <= 2) out.push(i);
+  }
+  return out;
+}
+const inParty = i => { const f = NL.free.i; return NL.fowl > 0.03 && Math.abs(i % N - f % N) <= 1 && Math.abs((i / N | 0) - (f / N | 0)) <= 1; };   // the clearing the party stands in
+const placeName = i => { const j = hoodMap[i]; return j && S.hoods[j - 1] ? S.hoods[j - 1].name : 'the industrial zone'; };
+function planRave(force) {
+  const c = raveCands(); NL.rave = null;
+  if (!c.length || (!force && Math.random() > 0.55)) return false;
+  const [i, door, s] = c[Math.random() * c.length | 0]; NL.rave = { i, door, s };
+  if (!force && !replay && now - (NL.said.rave || -1e9) > 300000) { NL.said.rave = now; news(`🔊 Word spreads on the group chats: a rave tonight in an old warehouse in ${placeName(i)}`); }
+  return true;
+}
+function planFree(force) {
+  const c = freeCands(); NL.free = null;
+  if (!c.length || (!force && Math.random() > 0.35)) return false;
+  NL.free = { i: c[Math.random() * c.length | 0] };
+  if (!force && !replay && now - (NL.said.free || -1e9) > 300000) { NL.said.free = now; news('🚐 Sound systems roll into the fields outside town: a free party is on till morning'); }
+  return true;
+}
+EVENTS.push(
+  { id: 'rave', w: 1, ok: () => stats.pop >= 800 && raveCands().length > 0, run() { planRave(true); NL.keep = (hourOf() + 12) % 24 > 17; return `🔊 Word spreads on the group chats: a rave tonight in an old warehouse in ${placeName(NL.rave.i)}`; } },
+  { id: 'freeparty', w: 1, ok: () => stats.pop >= 800 && freeCands().length > 0, run() { planFree(true); NL.keep = (hourOf() + 12) % 24 > 17; return '🚐 Sound systems roll into the fields outside town: a free party is on till morning'; } },
+);
+function updateNight(dt) {   // frame() calls this: a new night is planned at noon; clubs fill from 9 pm, free parties go on till late morning
+  const n = Math.floor(clock / DAY_MS - 5 / 24);
+  if (NL.night === null) NL.night = n;
+  else if (n !== NL.night) { NL.night = n; if (!NL.keep && stats.pop >= 800) { planRave(false); planFree(false); } NL.keep = false; }
+  const tod = S.tod || 'auto', hh = (hourOf() + 12) % 24, ramp = (v, a, b) => clamp((v - a) / (b - a), 0, 1);   // hh: 0 noon, 12 midnight
+  const o = tod === 'night' ? 1 : tod === 'day' ? 0 : Math.min(ramp(hh, 9, 11), 1 - ramp(hh, 16, 18));
+  const f = tod === 'night' ? 1 : tod === 'day' ? 0 : Math.min(ramp(hh, 9.5, 11.5), 1 - ramp(hh, 21, 23.8));
+  const a = Math.min(1, dt / 1200); NL.owl += (o - NL.owl) * a; NL.fowl += (f - NL.fowl) * a;
+}
+
+// ---- drawing: streets, lots and the people out at night ----------------------------
+const pvA = (alongX, s, a, u) => alongX ? [u, s * a] : [s * a, u];   // a point on the pavement on side s (±1) of a street, u along it
+const pvD = (d, a, u) => d[0] ? [d[0] * a, u] : [u, d[1] * a];         // the same, on the side d points to
+function nightStreet(x, y, z, c, i) {   // drawObjects calls this on a street tile in a district, or with bars along it
+  const rd = (a, b) => { const n = at(a, b); return !!n && n.t === 'r' && !n.tn; };
+  const rx = rd(x - 1, y) || rd(x + 1, y), ry = rd(x, y - 1) || rd(x, y + 1), straight = rx !== ry, alongX = rx && !ry;
+  const k = hoodK[i], b = nlR[i], hw = roadHW(c), a = hw + (0.5 - hw) * 0.55, h = (x * 73 + y * 151) & 255, live = !STATIC, lit = nightLive > 0.3;
+  if (k && straight && (c.l || 0) !== 2) hoodStreet(k, z, h, a, alongX, lit);
+  for (let s = 0; s < 4; s++) if (b & 1 << s) barFront(DIRS[s], z, i * 4 + s, b & 16, lit, live);
+  if (b & 32 && straight) festoon(alongX, z, lit, live, i);
+  if (live && LV <= 1) {
+    if (NL.owl > 0.05 && b & 47) nightCrowd(alongX, z, a, h, b & 32 ? 7 : 2);
+    if (NL.rave && NL.rave.door === i) raveDoor(DIRS[NL.rave.s], z, a);
+  }
+}
+function hoodStreet(k, z, h, a, alongX, lit) {   // what lies about on the pavements tells you where you are
+  const s = h & 1 ? 1 : -1, u = ((h >> 1) % 6) / 10 - 0.25, P = (aa, uu, zz = z) => { const q = pvA(alongX, s, aa, uu); return pj(q[0], q[1], zz); };
+  if (k === 1) {   // tech: e-scooters left on the kerb, a glass shuttle stop
+    if (h % 3 === 0) { const p = P(a, u), q = P(a, u + 0.09); ln(K('#23272e'), 1, [p[0], p[1] - 0.6], [q[0], q[1] - 0.6]); ln(K('#2ec27e'), 0.7, q, [q[0], q[1] - 4]); ln(K('#23272e'), 0.7, [q[0] - 1.2, q[1] - 4], [q[0] + 1.2, q[1] - 4]); }
+    if (h % 5 === 1) { const [lx, ly] = pvA(alongX, -s, a + 0.04, 0); prism(lx - 0.05, ly - 0.05, lx + 0.05, ly + 0.05, z, z + 5.5, '#bfe3f2', '#e8f4fa'); }
+  } else if (k === 2 || k === 3) {   // bohemian / student: bikes against the railings, planters, paint on the pavement
+    const m = h % 4;
+    if (m === 0 || k === 3) for (let j = 0; j < (k === 3 ? 3 : 1); j++) { const p = P(a + 0.05, u + j * 0.07); ctx.strokeStyle = K(ACC[(h + j) % 8]); ctx.lineWidth = 0.5; for (const o of [-1.5, 1.5]) { ctx.beginPath(); ctx.arc(p[0] + o, p[1] - 1.2, 1.1, 0, 6.3); ctx.stroke(); } ln(K(ACC[(h + j) % 8]), 0.6, [p[0] - 1.5, p[1] - 1.2], [p[0] + 1.5, p[1] - 1.2]); }
+    else if (m === 1) { const [lx, ly] = pvA(alongX, s, a + 0.06, u); prism(lx - 0.06, ly - 0.03, lx + 0.06, ly + 0.03, z, z + 1.6, '#a0704a', SG('#5ea04f')); for (let j = 0; j < 3; j++) { const p = pj(lx - 0.04 + j * 0.04, ly, z + 2); circle(K(ACC[(h + j * 3) % 8]), p[0], p[1], 0.7); } }
+    else if (m === 2) { ctx.globalAlpha = 0.55; const [lx, ly] = pvA(alongX, s, a - 0.02, u); quad(K(NEON[h % 8]), pj(lx - 0.05, ly - 0.05, z), pj(lx + 0.05, ly - 0.05, z), pj(lx + 0.05, ly + 0.05, z), pj(lx - 0.05, ly + 0.05, z)); ctx.globalAlpha = 1; }
+  } else if (k === 4) {   // posh: clipped hedges along the lots, and the odd tree
+    for (const ss of [-1, 1]) { const [x0, y0] = pvA(alongX, ss, 0.47, -0.45), [x1, y1] = pvA(alongX, ss, 0.43, 0.45); prism(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), z, z + 2.2, SG('#4a8a45'), SG('#5fa257')); }
+    if (h % 3 === 0) { const [lx, ly] = pvA(alongX, s, 0.4, u); treeAt(lx, ly, z, 0.5); }
+  } else if (k === 5) {   // rough: litter, a burnt-out car, a tagged wall
+    for (let j = 0; j < 3; j++) { const p = P(a + ((h * (j + 3)) % 7 - 3) / 50, ((h * (j + 5)) % 9) / 10 - 0.4); ctx.fillStyle = K(j ? '#e9e4d8' : '#6f8fb0'); ctx.fillRect(p[0] - 0.5, p[1] - 0.4, 1, 0.8); }
+    if (h % 7 === 0) { const [lx, ly] = pvA(alongX, s, a - 0.02, u); parked(lx, ly, alongX ? [1, 0] : [0, 1], '#3b3430'); }
+    else if (h % 5 === 1) {
+      const [x0, y0] = pvA(alongX, s, 0.47, -0.3), [x1, y1] = pvA(alongX, s, 0.45, 0.3);
+      prism(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), z, z + 3, '#b5ada0');
+      for (let j = 0; j < 3; j++) { const p = P(0.45, -0.22 + j * 0.18, z + 1); ctx.strokeStyle = K(NEON[(h + j * 3) % 8]); ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(p[0] - 2, p[1]); ctx.quadraticCurveTo(p[0], p[1] - 2.5, p[0] + 2.2, p[1] - 0.4); ctx.stroke(); }
+    }
+  }
+}
+function barFront(d, z, key, club, lit, live) {   // a terrace and a neon sign on the pavement in front of a bar; a rope line at a club
+  const col = NEON[(key * 7 + (key >> 2)) % 8], a = 0.4;
+  const sg = pvD(d, 0.47, 0.32), p0 = pj(sg[0], sg[1], z), p1 = pj(sg[0], sg[1], z + 10);
+  ln(K('#3a3f47'), 0.6, p0, p1);
+  ctx.fillStyle = lit ? col : K(col, 0.75); ctx.fillRect(p1[0] - 1.1, p1[1] - 1, 2.2, 5);
+  if (lit) { ctx.fillStyle = '#fff'; ctx.fillRect(p1[0] - 0.4, p1[1], 0.8, 3); if (live && Math.sin(now / 70 + key) > -0.97) drawGlow(p1[0], p1[1] + 1.5, 10, 10, col, 0.75 * nightLive); }
+  if (!club) {
+    for (const u of [-0.24, 0.02]) {
+      const [lx, ly] = pvD(d, a, u);
+      prism(lx - 0.025, ly - 0.025, lx + 0.025, ly + 0.025, z, z + 2.1, '#6b5640', '#8a6d4f');
+      const q = pj(lx, ly, z); ctx.fillStyle = K('#3a3f47'); ctx.fillRect(q[0] - 2.6, q[1] - 1.6, 1, 1.6); ctx.fillRect(q[0] + 1.6, q[1] - 1.6, 1, 1.6);
+      if (live) {   // people at the tables: a few by day, packed at night
+        const busy = lit ? NL.owl : rush() * 0.6;
+        if (h01(key, u * 100 | 0) < busy) person(q[0] - 2.2, q[1] + 0.4, K(ACC[(key + 3) % 8]), 0.75);
+        if (h01(key + 9, u * 100 | 0) < busy * 0.8) person(q[0] + 2.2, q[1] + 0.4, K(ACC[(key + 6) % 8]), 0.75);
+      }
+      if (!lit && u < 0) umbrella(lx, ly, z + 1, ACC[key % 8]);
+    }
+    const [x0, y0] = pvD(d, 0.46, -0.34), [x1, y1] = pvD(d, 0.46, 0.12); bulbs(x0, y0, x1, y1, z + 7, lit);
+  } else {
+    const [ax, ay] = pvD(d, 0.38, -0.14), [bx, by] = pvD(d, 0.38, 0.12), pa = pj(ax, ay, z), pb = pj(bx, by, z);
+    ln(K('#c9a227'), 0.7, pa, [pa[0], pa[1] - 3]); ln(K('#c9a227'), 0.7, pb, [pb[0], pb[1] - 3]);
+    ctx.strokeStyle = K('#b0242c'); ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(pa[0], pa[1] - 2.6); ctx.quadraticCurveTo((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2 - 1.4, pb[0], pb[1] - 2.6); ctx.stroke();
+    if (live && NL.owl > 0.05) {
+      const n = Math.round(2 + NL.owl * 6);
+      for (let j = 0; j < n; j++) { const [lx, ly] = pvD(d, 0.3 - (j % 2) * 0.05, -0.36 + j * 0.06), p = pj(lx, ly, z); person(p[0] + Math.sin(now / 900 + j) * 0.4, p[1], K(ACC[(key + j) % 8])); }
+      const [dx, dy] = pvD(d, 0.42, 0.2), p = pj(dx, dy, z); person(p[0], p[1], '#15171c', 1.15);
+      const beat = (now / BEAT) % 1; drawGlow(p[0], p[1] - 3, 16, 9, NEON[(Math.floor(now / BEAT) + key) % 8], 0.5 * NL.owl * (1 - beat) * nightLive);
+    }
+  }
+}
+function bulbs(x0, y0, x1, y1, z, lit) {   // a sagging string of bulbs between two points
+  for (let j = 0; j <= 6; j++) { const t = j / 6, p = pj(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z - Math.sin(t * Math.PI) * 1.8); circle(lit ? '#ffe3a0' : K('#e8e2cf'), p[0], p[1], 0.55); }
+}
+function festoon(alongX, z, lit, live, i) {   // strings of bulbs across a nightlife street
+  for (const u of [-0.26, 0.24]) {
+    ctx.strokeStyle = K('#4a4f58'); ctx.lineWidth = 0.4; ctx.beginPath();
+    const pts = [];
+    for (let j = 0; j <= 8; j++) { const v = -0.46 + j * 0.115, [lx, ly] = alongX ? [u, v] : [v, u], p = pj(lx, ly, z + 10 - Math.sin(j / 8 * Math.PI) * 2.6); pts.push(p); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+    ctx.stroke();
+    for (let j = 1; j < 8; j++) { const p = pts[j], tw = live ? 0.75 + 0.25 * Math.sin(now / 400 + j * 1.7 + i) : 1; circle(lit ? `rgba(255,${200 + j * 6},${120 + j * 8},${tw.toFixed(2)})` : K('#e8e2cf'), p[0], p[1] + 0.6, 0.65); }
+    if (lit && live) drawGlow(pts[4][0], pts[4][1] + 2, 20, 9, 'rgba(255,214,140,.9)', 0.45 * nightLive);
+  }
+}
+function nightCrowd(alongX, z, a, h, n) {   // people out on the town, in little groups on the pavements and spilling into the street
+  const m = Math.round(n * NL.owl);
+  for (let j = 0; j < m; j++) {
+    const r1 = h01(h * 31 + j, 3), r2 = h01(h * 17 + j, 5), s = j & 1 ? 1 : -1;
+    const [lx, ly] = pvA(alongX, s, (j % 3 === 2 ? 0.08 : a) + (r1 - 0.5) * 0.08, r2 * 0.8 - 0.4), p = pj(lx, ly, z);
+    const px = p[0] + Math.sin(now / (700 + j * 90) + j) * 0.7;
+    person(px, p[1], K(ACC[(h + j * 3) % 8]));
+    if (j % 4 === 1 && nightLive > 0.5) { ctx.fillStyle = '#dff4ff'; ctx.fillRect(px + 0.6, p[1] - 3.4, 0.8, 0.8); }   // a phone screen
+  }
+}
+function raveDoor(d, z, a) {   // the street outside a warehouse rave: a queue, people milling, vans up on the kerb
+  if (NL.owl < 0.05 || nightLive < 0.2) return;
+  const n = Math.round(4 + 12 * NL.owl);
+  for (let j = 0; j < n; j++) {
+    const [lx, ly] = pvD(d, 0.42 - (j % 4) * 0.12, h01(j, 21) * 0.8 - 0.4), p = pj(lx, ly, z), hop = j % 3 ? 0 : Math.abs(Math.sin((now / BEAT + j * 0.3) * Math.PI)) * 0.8;
+    person(p[0] + Math.sin(now / 800 + j) * 0.5, p[1] - hop, K(['#2b2f38', '#d9534f', '#3b8fd9', '#e9e4d8', '#6dff7a'][j % 5]));
+  }
+  const [vx, vy] = pvD(d, -0.42, 0.18); parked(vx, vy, d[0] ? [0, 1] : [1, 0], '#e9e6df');
+  const [wx, wy] = pvD(d, -0.42, -0.2); parked(wx, wy, d[0] ? [0, 1] : [1, 0], '#6b7a8f');
+}
+function hoodLot(x, y, z, c, i) {   // open ground in a district: what people make of it
+  if (beach[i] || c.h >= 5) return;
+  const h = (x * 59 + y * 113) & 255, k = hoodK[i], m = h % 3, lit = nightLive > 0.3;
+  const flat = (col, x0, y0, x1, y1) => quad(K(col), pj(x0, y0, z), pj(x1, y0, z), pj(x1, y1, z), pj(x0, y1, z));
+  if (k === 1) {
+    if (m === 0) { for (let j = 0; j < 3; j++) flat(SG('#a6dc8e'), -0.4 + j * 0.28, -0.4, -0.26 + j * 0.28, 0.4); for (let j = 0; j < 3; j++) { const p = pj(-0.2 + j * 0.18, 0.15 - j * 0.1, z); ctx.fillStyle = K(NEON[(h + j) % 8], 0.85); ctx.beginPath(); ctx.ellipse(p[0], p[1] - 0.8, 2.2, 1.4, 0, 0, 6.3); ctx.fill(); } }
+    else if (m === 1) { for (const [px, py] of [[-0.3, -0.25], [0.3, -0.25], [-0.3, 0.25], [0.3, 0.25]]) ln(K('#8b929c'), 0.6, pj(px, py, z), pj(px, py, z + 7)); quad(K('#2c3f73'), pj(-0.34, -0.3, z + 8.5), pj(0.34, -0.3, z + 8.5), pj(0.34, 0.3, z + 6.5), pj(-0.34, 0.3, z + 6.5)); ln(K('#6f86c4'), 0.4, pj(0, -0.3, z + 8.5), pj(0, 0.3, z + 6.5)); }
+    else { prism(-0.12, -0.12, 0.12, 0.12, z, z + 2, '#d9d4c8'); prism(-0.07, -0.07, 0.07, 0.07, z + 2, z + 14, NEON[h % 8], NEON[(h + 2) % 8]); prism(-0.02, 0.02, 0.12, 0.12, z + 14, z + 19, NEON[(h + 4) % 8]); }
+  } else if (k === 2) {
+    if (m === 0) {   // a free-standing wall, painted
+      prism(-0.36, -0.03, 0.36, 0.03, z, z + 10, '#d8cfc0');
+      for (let j = 0; j < 6; j++) { const x0 = -0.36 + j * 0.12; quad(K(NEON[(h + j * 3) % 8], 0.9), pj(x0, 0.031, z + 1 + (j % 2) * 2), pj(x0 + 0.12, 0.031, z + 1 + ((j + 1) % 2) * 2), pj(x0 + 0.12, 0.031, z + 9 - (j % 3)), pj(x0, 0.031, z + 8 - (j % 2))); }
+      const e = pj(0.1, 0.031, z + 5.5); circle(K('#fbf7ee'), e[0], e[1], 2.2); circle(K('#23272e'), e[0] + 0.3, e[1], 1);
+    } else if (m === 1) { for (let j = 0; j < 3; j++) prism(-0.36 + j * 0.26, -0.25, -0.18 + j * 0.26, 0.25, z, z + 1.4, '#8a6a4a', SG('#5f9e4c')); for (let j = 0; j < 7; j++) { const p = pj(-0.3 + (j % 3) * 0.26, -0.18 + (j * 0.13) % 0.4, z + 1.6); circle(K(ACC[(h + j) % 8]), p[0], p[1], 0.8); } }
+    else { flat('#b8b4ac', -0.4, -0.4, 0.4, 0.4); const p = pj(0, 0, z); ctx.fillStyle = K('#8d8a84'); ctx.beginPath(); ctx.ellipse(p[0], p[1], 14, 7, 0, 0, 6.3); ctx.fill(); ctx.fillStyle = K('#a19d96'); ctx.beginPath(); ctx.ellipse(p[0], p[1] + 1, 10, 5, 0, 0, 6.3); ctx.fill(); }
+  } else if (k === 3) {
+    if (m < 2) { for (const [px, py] of [[-0.2, -0.15], [0.18, 0.12]]) { prism(px - 0.1, py - 0.04, px + 0.1, py + 0.04, z + 2, z + 2.6, '#8a6d4f'); prism(px - 0.1, py - 0.1, px + 0.1, py - 0.07, z + 1.2, z + 1.6, '#7a5f44'); prism(px - 0.1, py + 0.07, px + 0.1, py + 0.1, z + 1.2, z + 1.6, '#7a5f44'); } bulbs(-0.42, -0.42, 0.42, -0.42, z + 9, lit); }
+    else { flat(SG('#4f9a52'), -0.42, -0.42, 0.42, 0.42); ln(K('#f4f1ea'), 0.5, pj(0, -0.42, z), pj(0, 0.42, z)); for (const yy of [-0.4, 0.4]) { ln(K('#f4f1ea'), 0.7, pj(-0.1, yy, z), pj(-0.1, yy, z + 3)); ln(K('#f4f1ea'), 0.7, pj(0.1, yy, z), pj(0.1, yy, z + 3)); ln(K('#f4f1ea'), 0.7, pj(-0.1, yy, z + 3), pj(0.1, yy, z + 3)); } }
+  } else if (k === 4) {
+    if (m < 2) { flat('#c8643c', -0.42, -0.3, 0.42, 0.3); for (const yy of [-0.26, 0.26]) ln(K('#f4f1ea'), 0.5, pj(-0.38, yy, z), pj(0.38, yy, z)); for (const xx of [-0.38, 0.38]) ln(K('#f4f1ea'), 0.5, pj(xx, -0.26, z), pj(xx, 0.26, z)); ln(K('#f4f1ea'), 0.5, pj(-0.38, 0, z), pj(0.38, 0, z)); prism(-0.005, -0.3, 0.005, 0.3, z, z + 2.2, '#f4f1ea'); }
+    else { flat('#d9d0bc', -0.4, -0.4, 0.4, 0.4); for (const [px, py] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) cone(px, py, z, 0.08, 9, SG('#3f7f3c')); }
+  } else if (k === 5) {
+    if (m === 0) { const p = pj(0, 0, z); ctx.fillStyle = K('#8d7a5f'); ctx.beginPath(); ctx.ellipse(p[0], p[1], 20, 10, 0, 0, 6.3); ctx.fill(); for (let j = 0; j < 3; j++) { const q = pj(-0.25 + j * 0.2, 0.2 - j * 0.15, z); ctx.strokeStyle = K('#23272e'); ctx.lineWidth = 1.1; ctx.beginPath(); ctx.ellipse(q[0], q[1] - 1, 2, 1.1, 0, 0, 6.3); ctx.stroke(); } parked(0.2, -0.15, [1, 0], '#3b3430'); }
+    else if (m === 1) { flat('#5d5f63', -0.42, -0.36, 0.42, 0.36); ln(K('#e9e6dc'), 0.5, pj(0, -0.36, z), pj(0, 0.36, z)); ln(K('#e9e6dc'), 0.5, pj(-0.42, -0.36, z), pj(-0.42, 0.36, z)); ln(K('#e9e6dc'), 0.5, pj(0.42, -0.36, z), pj(0.42, 0.36, z)); for (const xx of [-0.4, 0.4]) { ln(K('#8b929c'), 0.7, pj(xx, 0, z), pj(xx, 0, z + 8)); prism(xx - 0.01, -0.06, xx + 0.01, 0.06, z + 7, z + 10, '#f4f1ea'); } }
+    else { for (const [x0, y0, x1, y1] of [[-0.45, -0.45, 0.45, -0.45], [0.45, -0.45, 0.45, 0.45]]) { const a = pj(x0, y0, z), b = pj(x1, y1, z), a2 = pj(x0, y0, z + 6), b2 = pj(x1, y1, z + 6); ctx.globalAlpha = 0.35; quad(K('#9aa0a8'), a, b, b2, a2); ctx.globalAlpha = 1; ln(K('#8b929c'), 0.6, a2, b2); } for (let j = 0; j < 6; j++) { const p = pj(((h * (j + 2)) % 9) / 10 - 0.4, ((h * (j + 7)) % 9) / 10 - 0.4, z); ctx.fillStyle = K(j % 2 ? '#e9e4d8' : '#8d857a'); ctx.fillRect(p[0] - 0.7, p[1] - 0.5, 1.4, 1); } }
+  }
+}
+function clubFx(i, z) {   // a club or tonight's rave: colour pulsing out of the building on the beat, strobes at the rave
+  const rave = NL.rave && NL.rave.i === i, o = NL.owl * nightLive; if (o < 0.05) return;
+  const k = Math.floor(now / BEAT), env = Math.pow(1 - (now / BEAT) % 1, 2.5), col = NEON[(k + i) % 8];
+  drawGlow(OX, OY - z - 8, rave ? 64 : 34, rave ? 32 : 17, col, (rave ? 0.6 : 0.3) * o * (0.45 + 0.55 * env));
+  if (!rave) return;
+  const top = Math.max(16, objTop[i] - 20);
+  ctx.globalCompositeOperation = 'lighter';   // the whole shed throbs in colour, a strobe on every bar
+  drawGlow(OX, OY - z - top * 0.45, 80, 30 + top * 0.5, col, 0.85 * o * (0.35 + 0.65 * env));
+  drawGlow(OX, OY - z - 4, 110, 50, NEON[(k + i + 4) % 8], 0.5 * o * (0.5 + 0.5 * env));
+  if (k % 4 === 0 && (now / BEAT) % 1 < 0.15) drawGlow(OX, OY - z - top * 0.45, 100, 46 + top * 0.5, 'rgba(255,255,255,.95)', 0.7 * o);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ---- free party: a wall of sound out in the fields ----------------------------------
+function van(x, y, alongX, hex, L = 0.26, H = 7) {
+  const [hx, hy] = alongX ? [L / 2, 0.06] : [0.06, L / 2];
+  prism(x - hx, y - hy, x + hx, y + hy, z0v, z0v + H, hex);
+  const w = alongX ? [x + hx - 0.005, y - hy + 0.01, x + hx, y + hy - 0.01] : [x - hx + 0.01, y + hy - 0.005, x + hx - 0.01, y + hy];
+  prism(w[0], w[1], w[2], w[3], z0v + H * 0.5, z0v + H * 0.85, '#2b3442');
+}
+let z0v = 0;
+function drawFreeParty(z, i) {   // drawObjects calls this on the party's centre tile (live, close up)
+  const f = NL.fowl, night = nightLive > 0.4; if (f < 0.03) return;
+  const k = Math.floor(now / BEAT), ph = (now / BEAT) % 1, env = Math.pow(1 - ph, 2.5), crowd = Math.round((night ? 44 : 22) * f);
+  SLP = null; z0v = z;
+  const items = [];   // drawn back to front
+  items.push([-1.6, () => { van(-0.95, -0.1, false, '#e9e6df'); van(-0.95, 0.42, false, '#d9534f', 0.22, 6); }]);
+  items.push([-1.7, () => { van(-0.2, -0.95, true, '#7a8794', 0.36, 10); van(0.36, -0.95, true, '#e0a030', 0.24, 7); }]);
+  items.push([-1.05, () => {   // the wall of sound: two stacks of speakers facing the dance floor
+    for (const [x0, y0, ax] of [[-0.66, -0.52, false], [-0.52, -0.66, true]])
+      for (let c = 0; c < 3; c++) for (let r = 0; r < 2; r++) {
+        const s0 = (ax ? x0 : y0) + c * 0.15, za = z + r * 5.5;
+        if (ax) { prism(s0, y0, s0 + 0.14, y0 + 0.12, za, za + 5.4, '#1b1d22', '#2a2d33'); const p = pj(s0 + 0.07, y0 + 0.12, za + 2.7); circle('#3d414a', p[0], p[1], 1.9); circle(night ? NEON[(k + c) % 8] : '#55595f', p[0], p[1], 0.6); }
+        else { prism(x0, s0, x0 + 0.12, s0 + 0.14, za, za + 5.4, '#1b1d22', '#2a2d33'); const p = pj(x0 + 0.12, s0 + 0.07, za + 2.7); circle('#3d414a', p[0], p[1], 1.9); circle(night ? NEON[(k + c + 3) % 8] : '#55595f', p[0], p[1], 0.6); }
+      }
+  }]);
+  items.push([-0.7, () => {   // the decks under a tarp
+    prism(-0.42, -0.42, -0.24, -0.3, z, z + 3, '#3a3f47', '#59606b');
+    for (const [px, py] of [[-0.48, -0.48], [-0.2, -0.48], [-0.48, -0.22], [-0.2, -0.22]]) ln(K('#8b929c'), 0.5, pj(px, py, z), pj(px, py, z + 9));
+    ctx.globalAlpha = 0.9; quad(K('#3b8fd9'), pj(-0.5, -0.5, z + 10), pj(-0.18, -0.5, z + 9), pj(-0.18, -0.2, z + 8), pj(-0.5, -0.2, z + 9)); ctx.globalAlpha = 1;
+    const dj = pj(-0.3, -0.36, z); person(dj[0], dj[1] - Math.abs(Math.sin(ph * Math.PI)) * 0.8, '#15171c');
+    if (night) drawGlow(dj[0], dj[1] - 6, 16, 10, '#b86bff', 0.8 * f);
+    flag(-0.62, 0.2, z, 15, NEON[2]); flag(0.25, -0.62, z, 15, NEON[0]);
+  }]);
+  for (let j = 0; j < crowd; j++) {   // the dance floor
+    const r = Math.sqrt(h01(j, 31)) * 0.62, an = h01(j, 37) * 1.5708, x = -0.22 + Math.cos(an) * r, y = -0.22 + Math.sin(an) * r;
+    items.push([x + y, () => { const p = pj(x, y, z), up = Math.abs(Math.sin((now / BEAT + h01(j, 41) * 0.25) * Math.PI)) * (night ? 1.3 : 0.7); person(p[0], p[1] - up, K(['#2b2f38', '#d9534f', '#e9e4d8', '#3b8fd9', '#3aa58a', '#e0a030', '#b05ad9'][j % 7])); if (j % 5 === 0) ln(K('#e8c9a8'), 0.5, [p[0] + 0.6, p[1] - 4 - up], [p[0] + 1.3, p[1] - 6.2 - up]); }]);
+  }
+  for (const [tx, ty, col] of [[0.72, -0.55, '#3aa58a'], [0.9, -0.15, '#e0a030'], [-0.55, 0.75, '#d9534f'], [-0.15, 0.92, '#3b8fd9'], [0.75, 0.55, '#b05ad9'], [0.42, 0.88, '#5a7bd9']]) items.push([tx + ty, () => {
+    const p = pj(tx, ty, z); ctx.fillStyle = K(col); ctx.beginPath(); ctx.ellipse(p[0], p[1], 4, 4, 0, Math.PI, 2 * Math.PI); ctx.fill(); ctx.fillStyle = K(col, 0.7); ctx.beginPath(); ctx.ellipse(p[0], p[1], 4, 1.3, 0, 0, Math.PI); ctx.fill();
+  }]);
+  items.push([0.0, () => {   // a fire in an oil drum
+    const p = pj(0.6, -0.62, z); prism(0.57, -0.65, 0.63, -0.59, z, z + 2.5, '#5d5f63'); const fl = 0.8 + 0.2 * Math.sin(now / 90);
+    circle(`rgba(255,${150 + 60 * fl | 0},60,.9)`, p[0], p[1] - 3.5, 1.4 * fl); if (night) drawGlow(p[0], p[1] - 4, 18, 10, 'rgba(255,150,60,.9)', 0.7 * f);
+  }]);
+  items.sort((a, b) => a[0] - b[0]);
+  for (const [, fn] of items) fn();
+  if (night) {   // the floor washed in colour on the beat, a strobe every bar
+    const [cx, cy] = [OX + 0, OY - z + HH * 0.1];
+    drawGlow(cx, cy, 70, 34, NEON[(k * 3) % 8], 0.35 * f * (0.4 + 0.6 * env));
+    if (k % 4 === 0 && ph < 0.12) drawGlow(cx, cy - 6, 80, 40, 'rgba(255,255,255,.95)', 0.5 * f);
+  }
+}
+
+// ---- over the city: searchlights, lasers, the far-away view, district names ----------
+function onScreen(px, py, m) { const sx = px * zoom + cam.x, sy = py * zoom + cam.y; return sx > -m && sx < W + m && sy > -m && sy < H + m * 3; }
+function drawNightSky(flat) {   // draw() calls this after the city: what reaches up into the sky, and what is too small to see from far away
+  const o = NL.owl * nightLive, k = Math.floor(now / BEAT), ph = (now / BEAT) % 1, env = Math.pow(1 - ph, 2.5);
+  if (o > 0.05) {
+    ctx.globalCompositeOperation = 'lighter';
+    let n = 0;
+    for (const i of NL.clubList) {   // a slow searchlight over each club
+      if (n >= 6) break;
+      const x = i % N, y = (i - x) / N, [px, py] = wpos(x + 0.5, y + 0.5, Math.max(0, gz(S.grid[i])) + objTop[i] * 0.55);
+      if (!onScreen(px, py, 200)) continue; n++;
+      const an = Math.sin(now / 2600 + i) * 0.55 - 0.1, L = 520, ex = px + Math.sin(an) * L, ey = py - Math.cos(an) * L, wx = Math.cos(an) * 24, wy = Math.sin(an) * 24;
+      const g = ctx.createLinearGradient(px, py, ex, ey); g.addColorStop(0, `rgba(200,220,255,${(0.16 * o).toFixed(3)})`); g.addColorStop(1, 'rgba(200,220,255,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(px - 1.5, py); ctx.lineTo(ex - wx, ey - wy); ctx.lineTo(ex + wx, ey + wy); ctx.lineTo(px + 1.5, py); ctx.closePath(); ctx.fill();
+    }
+    if (NL.rave) {   // green lasers fanning out of the warehouse roof
+      const i = NL.rave.i, x = i % N, y = (i - x) / N, [px, py] = wpos(x + 0.5, y + 0.5, Math.max(0, gz(S.grid[i])) + Math.max(14, objTop[i] - 24));
+      if (onScreen(px, py, 300)) {
+        if (flat) drawGlow(px, py + 10, 60, 30, NEON[(k + i) % 8], 0.6 * o * (0.45 + 0.55 * env));
+        for (let j = 0; j < 7; j++) {
+          const an = -0.9 + j * 0.3 + Math.sin(now / 900 + j * 0.7) * 0.25, L = 240;
+          ctx.strokeStyle = j % 3 === 1 ? `rgba(255,60,80,${(0.5 * o).toFixed(3)})` : `rgba(90,255,120,${(0.55 * o * (0.6 + 0.4 * env)).toFixed(3)})`; ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.sin(an) * L, py - Math.cos(an) * L); ctx.stroke();
+        }
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  const fo = NL.fowl;
+  if (NL.free && fo > 0.03) {
+    const i = NL.free.i, x = i % N, y = (i - x) / N, z = Math.max(0, gz(S.grid[i])), [px, py] = wpos(x + 0.5, y + 0.5, z);
+    if (onScreen(px, py, 300)) {
+      if (flat) {   // far away: a speck of a crowd and the lights over it
+        for (let j = 0; j < 26 * fo; j++) { const r = Math.sqrt(h01(j, 31)) * 0.6, an = h01(j, 37) * 1.5708, lx = x + 0.28 + Math.cos(an) * r, ly = y + 0.28 + Math.sin(an) * r, [qx, qy] = wpos(lx, ly, z); ctx.fillStyle = ACC[j % 8]; ctx.fillRect(qx - 0.8, qy - 2.4, 1.6, 2.4); }
+        ctx.fillStyle = '#1b1d22'; const [sx, sy] = wpos(x - 0.05, y - 0.05, z); ctx.fillRect(sx - 6, sy - 10, 12, 10);
+        if (nightLive > 0.4) drawGlow(px, py, 60, 30, NEON[(k * 3) % 8], 0.5 * fo * (0.4 + 0.6 * env));
+      }
+      if (nightLive > 0.4) {
+        const [lx, ly] = wpos(x + 0.15, y + 0.15, z + 9);
+        ctx.globalCompositeOperation = 'lighter';
+        for (let j = 0; j < 6; j++) {
+          const an = -1.1 + j * 0.42 + Math.sin(now / 1100 + j) * 0.3, L = 200;
+          ctx.strokeStyle = [`rgba(90,255,120,`, `rgba(80,160,255,`, `rgba(255,60,200,`][j % 3] + (0.5 * fo).toFixed(3) + ')'; ctx.lineWidth = 0.7;
+          ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + Math.sin(an) * L, ly - Math.cos(an) * L * 0.8); ctx.stroke();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
+  }
+}
+function drawHoodLabels(sc) {   // zoomed out, each district's name over it, like on a map
+  if (!S.hoods || !S.hoods.length || photo || replay) return;
+  const a = clamp((0.95 - sc) / 0.35, 0, 1); if (a <= 0) return;
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  const f = clamp(W / 1000, 0.75, 1) / zoom;   // smaller on a phone
+  for (const h of S.hoods) {
+    const x = h.i % N, y = h.i / N | 0, [px, py] = wpos(x + 0.5, y + 0.5, Math.max(0, gz(S.grid[h.i])) + 46);
+    if (!onScreen(px, py, 150)) continue;
+    ctx.globalAlpha = a;
+    ctx.font = `600 ${13 * f}px system-ui, -apple-system, sans-serif`; ctx.lineWidth = 3.4 * f; ctx.strokeStyle = 'rgba(18,22,38,.6)'; ctx.fillStyle = '#fff';
+    const t = HOODS[h.k].icon + ' ' + capF(h.name); ctx.strokeText(t, px, py); ctx.fillText(t, px, py);
+    ctx.font = `700 ${8.5 * f}px system-ui, -apple-system, sans-serif`; ctx.fillStyle = HOODS[h.k].col;
+    const t2 = HOODS[h.k].label.toUpperCase(); ctx.strokeText(t2, px, py + 12 * f); ctx.fillText(t2, px, py + 12 * f);
+  }
+  ctx.restore();
+}
+function nightSound(t, close) {   // the thump of a kick drum when a party is near the middle of the view
+  const [vx, vy] = toTile(W / 2, H / 2); let v = 0;
+  const near = (i, o, R) => { v = Math.max(v, o * clamp(1 - Math.hypot(i % N - vx, (i / N | 0) - vy) / R, 0, 1)); };
+  if (NL.rave) near(NL.rave.i, NL.owl, 28);
+  if (NL.free) near(NL.free.i, NL.fowl, 28);
+  if (NL.owl > 0.2) for (const i of NL.clubList) near(i, NL.owl * 0.45, 10);
+  v *= (0.3 + 0.7 * close) * 0.2;
+  if (v < 0.008) { NL.kick = 0; return; }
+  if (NL.kick < t) NL.kick = t + 0.05;
+  while (NL.kick < t + 0.5) {
+    const at = NL.kick;
+    snd('sine', 120, at, 0.24, v, [[48, 0.1]]);
+    noiseHit(at + BEAT / 2000, 0.05, v * 0.12, 'highpass', 7000);
+    NL.kick += BEAT / 1000;
+  }
+}
+
+// =====================================================================
 //  auto-planner: lays out roads and districts on all empty land
 // =====================================================================
 function autoPlan(seed) {
@@ -5030,6 +5573,7 @@ function demoCity() {
   for (let k = 0; k < 400; k++) { updateCars(16); updateBoats(16); updateTrams(16); updateMonos(16); }
   flight.ph = 'takeoff'; flight.u = S.airport ? S.airport.len * 0.75 : 0; flight.v = 0.008;
   europeDemo();
+  hoodsDemo();
 }
 
 // =====================================================================
@@ -6604,6 +7148,7 @@ function soundTick() {
   if (trams.length && close > 0.25 && Math.random() < 0.012 * Math.min(4, trams.length)) bell(t + Math.random() * 0.2);
   if (fires.size) for (let k = Math.min(10, 2 + fires.size * 2); k > 0; k--) if (Math.random() < 0.6) noiseHit(t + Math.random() * 0.25, 0.012 + Math.random() * 0.03, 0.05 + 0.08 * close, 'highpass', 1800 + Math.random() * 2000);
   if (fires.size) set(SND.crowd, 0.05 * (0.4 + 0.6 * close));
+  nightSound(t, close);
   if (flash > 0.8 && now - lastFlash > 1500) { lastFlash = now; noiseHit(t + 0.4 + Math.random(), 3.2, 0.5, 'lowpass', 160, true); }
 }
 function setSound(on) {
@@ -6684,6 +7229,7 @@ function frame(t) {
   updateWeather(dt); updateCars(dt); updateBoats(dt); updateTrams(dt); updateMonos(dt); updateFlight(dt); updateDisasters(dt);
   updateEurope(dt);
   updateEvents2(dt);
+  updateNight(dt);
   if (nightLive > 0.9 && stats.pop >= 300) { fwTimer -= dt; if (fwTimer <= 0) { fwTimer = 14000 + Math.random() * 20000; fireworkShow(2 + Math.random() * 4 | 0); } }
   draw(dt);
   requestAnimationFrame(frame);
